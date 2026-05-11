@@ -2709,8 +2709,10 @@ function useGuideImageDimensions(url: string | null) {
 
 function BackgroundGuideOverlayElement({
   guide,
+  onSelect,
 }: {
   guide: GuideNode
+  onSelect: (guideId: GuideNode['id']) => void
 }) {
   const resolvedUrl = useResolvedAssetUrl(guide.url)
   const dimensions = useGuideImageDimensions(resolvedUrl)
@@ -2729,6 +2731,10 @@ function BackgroundGuideOverlayElement({
   // Fixed screen position - center of viewport, never moves/zooms
   return (
     <div
+      onClick={(e) => {
+        e.stopPropagation()
+        onSelect(guide.id)
+      }}
       style={{
         position: 'absolute',
         left: '50%',
@@ -2737,6 +2743,7 @@ function BackgroundGuideOverlayElement({
         height: `${screenHeight}px`,
         transform: `translate(-50%, -50%) rotate(${rotationDeg}deg)`,
         opacity: clamp(guide.opacity / 100, 0, 1),
+        cursor: 'pointer',
       }}
     >
       <img
@@ -2747,6 +2754,7 @@ function BackgroundGuideOverlayElement({
           height: '100%',
           objectFit: 'cover',
           display: 'block',
+          pointerEvents: 'none',
         }}
       />
     </div>
@@ -11271,15 +11279,16 @@ export function FloorplanPanel() {
         onDuplicateSelected={handleDuplicateFloorplanSelection}
       />
       <div className="relative min-h-0 flex-1" ref={viewportHostRef}>
-        {/* Background reference layer - screen-space overlay, viewport-fixed */}
+        {/* Background reference layer - screen-space overlay, viewport-fixed, selectable */}
         {displayGuides.filter((g) => g.isBackground).length > 0 && (
-          <div className="pointer-events-none absolute inset-0 overflow-hidden" style={{ zIndex: 0 }}>
+          <div className="absolute inset-0 overflow-hidden" style={{ zIndex: 0 }}>
             {displayGuides
               .filter((g) => g.isBackground)
               .map((guide) => (
                 <BackgroundGuideOverlayElement
                   key={guide.id}
                   guide={guide}
+                  onSelect={handleGuideSelect}
                 />
               ))}
           </div>
