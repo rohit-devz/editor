@@ -2707,6 +2707,52 @@ function useGuideImageDimensions(url: string | null) {
   return dimensions
 }
 
+function BackgroundGuideOverlayElement({
+  guide,
+}: {
+  guide: GuideNode
+}) {
+  const resolvedUrl = useResolvedAssetUrl(guide.url)
+  const dimensions = useGuideImageDimensions(resolvedUrl)
+
+  if (!(guide.opacity > 0 && guide.scale > 0 && resolvedUrl && dimensions)) {
+    return null
+  }
+
+  const aspectRatio = dimensions.width / dimensions.height
+  // Scale to viewport: use guide.scale as multiplier of viewport (e.g., 0.5 = 50% of viewport width)
+  const viewportWidthPercent = Math.min(guide.scale * 10, 80) // Max 80% of viewport
+  const screenWidth = window.innerWidth * (viewportWidthPercent / 100)
+  const screenHeight = screenWidth / aspectRatio
+  const rotationDeg = (-guide.rotation[1] * 180) / Math.PI
+
+  // Fixed screen position - center of viewport, never moves/zooms
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: '50%',
+        top: '50%',
+        width: `${screenWidth}px`,
+        height: `${screenHeight}px`,
+        transform: `translate(-50%, -50%) rotate(${rotationDeg}deg)`,
+        opacity: clamp(guide.opacity / 100, 0, 1),
+      }}
+    >
+      <img
+        src={resolvedUrl}
+        alt=""
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          display: 'block',
+        }}
+      />
+    </div>
+  )
+}
+
 function FloorplanGuideImage({
   guide,
   isInteractive,
@@ -11225,72 +11271,19 @@ export function FloorplanPanel() {
         onDuplicateSelected={handleDuplicateFloorplanSelection}
       />
       <div className="relative min-h-0 flex-1" ref={viewportHostRef}>
-        <Editor2dFloorplanCursorIndicatorOverlay
-          cursorAnchorPosition={floorplanCursorAnchorPosition}
-          cursorColor={floorplanCursorColor}
-          cursorPosition={floorplanCursorPosition}
-          floorplanSelectionTool={floorplanSelectionTool}
-          indicatorBadgeOffsetX={FLOORPLAN_CURSOR_BADGE_OFFSET_X}
-          indicatorBadgeOffsetY={FLOORPLAN_CURSOR_BADGE_OFFSET_Y}
-          indicatorLineHeight={FLOORPLAN_CURSOR_INDICATOR_LINE_HEIGHT}
-          isPanning={isPanning}
-          movingOpeningType={movingOpeningType}
-        />
-        {showGuides && canInteractWithGuides && selectedGuide && (
-          <FloorplanGuideHandleHint
-            anchor={guideHandleHintAnchor}
-            isDarkMode={theme === 'dark'}
-            isMacPlatform={isMacPlatform}
-            rotationModifierPressed={rotationModifierPressed}
-          />
+        {/* Background reference layer - screen-space overlay, viewport-fixed */}
+        {displayGuides.filter((g) => g.isBackground).length > 0 && (
+          <div className="pointer-events-none absolute inset-0 overflow-hidden" style={{ zIndex: 0 }}>
+            {displayGuides
+              .filter((g) => g.isBackground)
+              .map((guide) => (
+                <BackgroundGuideOverlayElement
+                  key={guide.id}
+                  guide={guide}
+                />
+              ))}
+          </div>
         )}
-        <Editor2dFloorplanActionMenuLayer
-          ceiling={{
-            position: selectedCeilingActionMenuPosition,
-            onDelete: handleSelectedCeilingDelete,
-            onMove: handleSelectedCeilingMove,
-          }}
-          fence={{
-            position: selectedFenceActionMenuPosition,
-            onDelete: handleSelectedFenceDelete,
-            onMove: handleSelectedFenceMove,
-          }}
-          item={{
-            position: selectedItemActionMenuPosition,
-            onDelete: handleSelectedItemDelete,
-            onDuplicate: handleSelectedItemDuplicate,
-            onMove: handleSelectedItemMove,
-          }}
-          opening={{
-            position: selectedOpeningActionMenuPosition,
-            onDelete: handleSelectedOpeningDelete,
-            onDuplicate: handleSelectedOpeningDuplicate,
-            onMove: handleSelectedOpeningMove,
-          }}
-          roof={{
-            position: selectedRoofActionMenuPosition,
-            onDelete: handleSelectedRoofDelete,
-            onDuplicate: handleSelectedRoofDuplicate,
-            onMove: handleSelectedRoofMove,
-          }}
-          slab={{
-            position: selectedSlabActionMenuPosition,
-            onDelete: handleSelectedSlabDelete,
-            onMove: handleSelectedSlabMove,
-          }}
-          stair={{
-            position: selectedStairActionMenuPosition,
-            onDelete: handleSelectedStairDelete,
-            onDuplicate: handleSelectedStairDuplicate,
-            onMove: handleSelectedStairMove,
-          }}
-          wall={{
-            position: selectedWallActionMenuPosition,
-            onDelete: handleSelectedWallDelete,
-            onMove: handleSelectedWallMove,
-          }}
-          offsetY={FLOORPLAN_ACTION_MENU_OFFSET_Y}
-        />
 
         {!levelNode || levelNode.type !== 'level' ? (
           <div className="flex h-full items-center justify-center px-6 text-center text-muted-foreground text-sm">
@@ -11308,7 +11301,7 @@ export function FloorplanPanel() {
             onPointerMove={handleSvgPointerMove}
             onPointerUp={endPanning}
             ref={svgRef}
-            style={{ cursor: EDITOR_CURSOR }}
+            style={{ cursor: EDITOR_CURSOR, position: 'relative', zIndex: 1 }}
             viewBox={`${viewBox.minX} ${viewBox.minY} ${viewBox.width} ${viewBox.height}`}
           >
             <defs>
@@ -11330,7 +11323,7 @@ export function FloorplanPanel() {
               </pattern>
             </defs>
             <rect
-              fill={palette.surface}
+              fill="none"
               height={viewBox.height}
               width={viewBox.width}
               x={viewBox.minX}
@@ -11351,7 +11344,7 @@ export function FloorplanPanel() {
               <FloorplanGuideLayer
                 activeGuideInteractionGuideId={activeGuideInteractionGuideId}
                 activeGuideInteractionMode={activeGuideInteractionMode}
-                guides={displayGuides}
+                guides={displayGuides.filter((g) => !g.isBackground)}
                 isInteractive={canInteractWithGuides}
                 onGuideSelect={handleGuideSelect}
                 onGuideTranslateStart={handleGuideTranslateStart}
@@ -11640,6 +11633,74 @@ export function FloorplanPanel() {
             </g>
           </svg>
         )}
+
+        {/* UI overlays - render on top after SVG */}
+        <Editor2dFloorplanCursorIndicatorOverlay
+          cursorAnchorPosition={floorplanCursorAnchorPosition}
+          cursorColor={floorplanCursorColor}
+          cursorPosition={floorplanCursorPosition}
+          floorplanSelectionTool={floorplanSelectionTool}
+          indicatorBadgeOffsetX={FLOORPLAN_CURSOR_BADGE_OFFSET_X}
+          indicatorBadgeOffsetY={FLOORPLAN_CURSOR_BADGE_OFFSET_Y}
+          indicatorLineHeight={FLOORPLAN_CURSOR_INDICATOR_LINE_HEIGHT}
+          isPanning={isPanning}
+          movingOpeningType={movingOpeningType}
+        />
+        {showGuides && canInteractWithGuides && selectedGuide && (
+          <FloorplanGuideHandleHint
+            anchor={guideHandleHintAnchor}
+            isDarkMode={theme === 'dark'}
+            isMacPlatform={isMacPlatform}
+            rotationModifierPressed={rotationModifierPressed}
+          />
+        )}
+        <Editor2dFloorplanActionMenuLayer
+          ceiling={{
+            position: selectedCeilingActionMenuPosition,
+            onDelete: handleSelectedCeilingDelete,
+            onMove: handleSelectedCeilingMove,
+          }}
+          fence={{
+            position: selectedFenceActionMenuPosition,
+            onDelete: handleSelectedFenceDelete,
+            onMove: handleSelectedFenceMove,
+          }}
+          item={{
+            position: selectedItemActionMenuPosition,
+            onDelete: handleSelectedItemDelete,
+            onDuplicate: handleSelectedItemDuplicate,
+            onMove: handleSelectedItemMove,
+          }}
+          opening={{
+            position: selectedOpeningActionMenuPosition,
+            onDelete: handleSelectedOpeningDelete,
+            onDuplicate: handleSelectedOpeningDuplicate,
+            onMove: handleSelectedOpeningMove,
+          }}
+          roof={{
+            position: selectedRoofActionMenuPosition,
+            onDelete: handleSelectedRoofDelete,
+            onDuplicate: handleSelectedRoofDuplicate,
+            onMove: handleSelectedRoofMove,
+          }}
+          slab={{
+            position: selectedSlabActionMenuPosition,
+            onDelete: handleSelectedSlabDelete,
+            onMove: handleSelectedSlabMove,
+          }}
+          stair={{
+            position: selectedStairActionMenuPosition,
+            onDelete: handleSelectedStairDelete,
+            onDuplicate: handleSelectedStairDuplicate,
+            onMove: handleSelectedStairMove,
+          }}
+          wall={{
+            position: selectedWallActionMenuPosition,
+            onDelete: handleSelectedWallDelete,
+            onMove: handleSelectedWallMove,
+          }}
+          offsetY={FLOORPLAN_ACTION_MENU_OFFSET_Y}
+        />
       </div>
     </div>
   )
