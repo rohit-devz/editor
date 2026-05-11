@@ -8,7 +8,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { Check, ChevronDown, Plus, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, ImagePlus, Plus, Trash2 } from 'lucide-react'
 import { useCallback, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { cn } from '../../../lib/utils'
@@ -83,11 +83,8 @@ function UploadButton() {
 
       const type = isScan ? 'scan' : 'guide'
 
-      const projectId = window.location.pathname.split('/editor/')[1]?.split('/')[0]
-      if (!projectId) return
-
       useUploadStore.getState().clearUpload(levelId)
-      uploadHandler(projectId, levelId, file, type)
+      uploadHandler('', levelId, file, type)
     },
     [levelId],
   )
@@ -110,6 +107,78 @@ function UploadButton() {
         type="file"
       />
     </>
+  )
+}
+
+// ── Import floor plan button ───────────────────────────────────────────────
+
+function ImportFloorplanButton() {
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const levelId = useViewer((s) => s.selection.levelId)
+  const setShowGuides = useViewer((state) => state.setShowGuides)
+
+  console.log('[ImportFloorplanButton] Component rendered, levelId:', levelId)
+
+  const handleFileChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0]
+      console.log('[ImportFloorplanButton] File selected:', { file: file?.name, levelId })
+      if (!(file && levelId)) {
+        console.log('[ImportFloorplanButton] Missing file or levelId, returning')
+        return
+      }
+      e.target.value = ''
+
+      const { uploadHandler } = useUploadStore.getState()
+      console.log('[ImportFloorplanButton] uploadHandler exists?', !!uploadHandler)
+      if (!uploadHandler) {
+        console.log('[ImportFloorplanButton] No uploadHandler registered!')
+        return
+      }
+      if (file.size > MAX_FILE_SIZE) {
+        console.log('[ImportFloorplanButton] File too large')
+        return
+      }
+      if (!file.type.startsWith('image/')) {
+        console.log('[ImportFloorplanButton] Not an image type')
+        return
+      }
+
+      console.log('[ImportFloorplanButton] Calling uploadHandler')
+      useUploadStore.getState().clearUpload(levelId)
+      uploadHandler('', levelId, file, 'guide')
+      setShowGuides(true)
+    },
+    [levelId, setShowGuides],
+  )
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <ActionButton
+          className={cn(
+            !levelId
+              ? 'cursor-not-allowed opacity-30'
+              : 'opacity-60 hover:bg-white/5 hover:opacity-100',
+          )}
+          disabled={!levelId}
+          label="Import floor plan image"
+          onClick={() => fileInputRef.current?.click()}
+          size="icon"
+          variant="ghost"
+        >
+          <ImagePlus className="h-[18px] w-[18px]" />
+        </ActionButton>
+      </TooltipTrigger>
+      <TooltipContent side="top">Import floor plan image</TooltipContent>
+      <input
+        accept="image/jpeg,image/png,image/webp,image/gif"
+        className="hidden"
+        onChange={handleFileChange}
+        ref={fileInputRef}
+        type="file"
+      />
+    </Tooltip>
   )
 }
 
@@ -469,8 +538,12 @@ function ScansControl() {
 // ── Main ViewToggles ────────────────────────────────────────────────────────
 
 export function ViewToggles() {
+  console.log('[ViewToggles] Rendering')
   return (
     <div className="flex items-center gap-1">
+      {/* Import floor plan button */}
+      <ImportFloorplanButton />
+
       {/* Scans (toggle + dropdown) */}
       <ScansControl />
 
@@ -480,11 +553,12 @@ export function ViewToggles() {
   )
 }
 
-// Secondary toggles for mobile (grid snap + scans + guides)
+// Secondary toggles for mobile (grid snap + import + scans + guides)
 export function SecondaryToggles() {
   return (
     <div className="flex items-center gap-1">
       <GridSnapControl />
+      <ImportFloorplanButton />
       <ScansControl />
       <GuidesControl />
     </div>

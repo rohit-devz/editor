@@ -19,6 +19,7 @@ import {
   Pencil,
   Pentagon,
   Plus,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react'
@@ -378,6 +379,7 @@ const ReferenceItem = memo(function ReferenceItem({
 })
 
 const MAX_FILE_SIZE = 200 * 1024 * 1024 // 200MB
+const MAX_AI_FLOORPLAN_SIZE = 20 * 1024 * 1024 // 20MB (kept small; sent inline as base64)
 
 interface LevelReferencesProps {
   levelId: string
@@ -416,11 +418,13 @@ const LevelReferences = memo(function LevelReferences({
   const progress = uploadState?.progress ?? 0
 
   const scanInputRef = useRef<HTMLInputElement>(null)
+  const aiInputRef = useRef<HTMLInputElement>(null)
+  const [isAiConverting, setIsAiConverting] = useState(false)
 
   const handleAddAsset = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    e.target.value = ''
+	    const file = e.target.files?.[0]
+	    if (!file) return
+	    e.target.value = ''
 
     if (!projectId) {
       useUploadStore.getState().startUpload(levelId, 'scan', file.name)
@@ -455,7 +459,84 @@ const LevelReferences = memo(function LevelReferences({
     const type = isScan ? 'scan' : 'guide'
 
     clearUpload(levelId)
-    onUploadAsset?.(projectId, levelId, file, type)
+    const uploadHandler = onUploadAsset ?? useUploadStore.getState().uploadHandler
+    if (!uploadHandler) {
+      useUploadStore.getState().startUpload(levelId, type, file.name)
+      useUploadStore.getState().setError(levelId, 'No upload handler registered. Please refresh the page.')
+      return
+    }
+    uploadHandler(projectId, levelId, file, type)
+  }
+
+  const handleAiFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    e.target.value = ''
+
+    if (!projectId) {
+      useUploadStore.getState().startUpload(levelId, 'guide', file.name)
+      useUploadStore.getState().setError(levelId, 'No active project. Please open a project first.')
+      return
+    }
+    if (!file.type.startsWith('image/')) {
+      useUploadStore.getState().startUpload(levelId, 'guide', file.name)
+      useUploadStore.getState().setError(levelId, 'Please select an image (png/jpg/webp/gif).')
+      return
+    }
+    if (file.size > MAX_AI_FLOORPLAN_SIZE) {
+      useUploadStore.getState().startUpload(levelId, 'guide', file.name)
+      useUploadStore
+        .getState()
+        .setError(levelId, `Image is too large (${(file.size / 1024 / 1024).toFixed(0)} MB). Maximum is 20 MB.`)
+      return
+    }
+
+    const scaleHint = window.prompt('Optional scale hint (e.g. "1 cm = 1 m", or "approx 80 m²")') ?? undefined
+    setIsAiConverting(true)
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onerror = () => reject(new Error('file_read_failed'))
+        reader.onload = () => resolve(String(reader.result ?? ''))
+        reader.readAsDataURL(file)
+      })
+
+      const res = await fetch('/api/photo-to-scene', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image: dataUrl,
+          scaleHint: scaleHint && scaleHint.trim().length > 0 ? scaleHint.trim() : undefined,
+          name: `Scene from photo: ${file.name}`,
+          save: true,
+        }),
+      })
+
+      const payload = (await res.json().catch(() => null)) as
+        | { url?: string; error?: string; message?: string; hint?: string }
+        | null
+
+      if (!res.ok) {
+        const msg =
+          payload?.hint ??
+          payload?.message ??
+          payload?.error ??
+          `AI conversion failed (${res.status}). Check server logs.`
+        useUploadStore.getState().startUpload(levelId, 'guide', file.name)
+        useUploadStore.getState().setError(levelId, msg)
+        return
+      }
+
+      const url = payload?.url
+      if (url) {
+        window.location.assign(url)
+      }
+    } catch (err) {
+      useUploadStore.getState().startUpload(levelId, 'guide', file.name)
+      useUploadStore.getState().setError(levelId, err instanceof Error ? err.message : 'AI conversion failed')
+    } finally {
+      setIsAiConverting(false)
+    }
   }
 
   const handleDelete = async (nodeId: string, e: React.MouseEvent) => {
@@ -520,11 +601,32 @@ const LevelReferences = memo(function LevelReferences({
                 {uploading ? `Uploading ${uploadingType}... ${progress}%` : 'Upload scan/floorplan'}
               </button>
 
+              <button
+                className="flex h-8 w-full cursor-pointer select-none items-center gap-2 py-0 pr-2 pl-[60px] text-left text-muted-foreground text-xs transition-colors hover:bg-accent/30 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={uploading || isAiConverting}
+                onClick={() => aiInputRef.current?.click()}
+                type="button"
+              >
+                {isAiConverting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {isAiConverting ? 'AI auto-tracing…' : 'AI auto-trace floorplan (beta)'}
+              </button>
+
               <input
                 accept=".glb,.gltf,image/jpeg,image/png,image/webp,image/gif"
                 className="hidden"
                 onChange={handleAddAsset}
                 ref={scanInputRef}
+                type="file"
+              />
+              <input
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                className="hidden"
+                onChange={handleAiFileChange}
+                ref={aiInputRef}
                 type="file"
               />
             </div>
