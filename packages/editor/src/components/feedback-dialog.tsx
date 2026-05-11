@@ -187,7 +187,7 @@ export function FeedbackDialog({
                 <textarea
                   autoFocus
                   className="mt-1 w-full resize-none rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                  disabled={isSubmitting}
+                  disabled={!!isSubmitting}
                   id="feedback-message"
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder="Share your thoughts, suggestions, feature requests, or report issues..."
@@ -223,7 +223,7 @@ export function FeedbackDialog({
                 {/* Subtle attach button */}
                 <button
                   className="flex items-center gap-1.5 text-muted-foreground text-xs transition-colors hover:text-foreground disabled:opacity-40"
-                  disabled={isSubmitting || images.length >= MAX_IMAGES}
+                  disabled={!!(isSubmitting || images.length >= MAX_IMAGES)}
                   onClick={() => fileInputRef.current?.click()}
                   type="button"
                 >
@@ -244,14 +244,14 @@ export function FeedbackDialog({
 
                 <div className="flex gap-2">
                   <Button
-                    disabled={isSubmitting}
+                    disabled={!!isSubmitting}
                     onClick={handleClose}
                     type="button"
                     variant="outline"
                   >
                     Cancel
                   </Button>
-                  <Button disabled={isSubmitting || !message.trim() || !onSubmit} type="submit">
+                  <Button disabled={!!(isSubmitting || !message.trim() || !onSubmit)} type="submit">
                     {isSubmitting ? 'Sending...' : 'Send Feedback'}
                   </Button>
                 </div>
