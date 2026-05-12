@@ -181,18 +181,97 @@ export function ReferencePanel() {
       )}
 
       {isBackgroundGuide && (
-        <PanelSection title="Opacity">
-          <SliderControl
-            label="Opacity"
-            max={100}
-            min={0}
-            onChange={(v) => handleUpdate({ opacity: v })}
-            precision={0}
-            step={1}
-            unit="%"
-            value={node.opacity}
-          />
-        </PanelSection>
+        <>
+          <PanelSection title="Position">
+            <SliderControl
+              label={
+                <>
+                  X<sub className="ml-[1px] text-[11px] opacity-70">pos</sub>
+                </>
+              }
+              max={50}
+              min={-50}
+              onChange={(value) => {
+                const pos = [...node.position] as [number, number, number]
+                pos[0] = value
+                handleUpdate({ position: pos })
+              }}
+              precision={2}
+              step={0.1}
+              unit="m"
+              value={Math.round(node.position[0] * 100) / 100}
+            />
+            <SliderControl
+              label={
+                <>
+                  Y<sub className="ml-[1px] text-[11px] opacity-70">pos</sub>
+                </>
+              }
+              max={50}
+              min={-50}
+              onChange={(value) => {
+                const pos = [...node.position] as [number, number, number]
+                pos[1] = value
+                handleUpdate({ position: pos })
+              }}
+              precision={2}
+              step={0.1}
+              unit="m"
+              value={Math.round(node.position[1] * 100) / 100}
+            />
+            <SliderControl
+              label={
+                <>
+                  Z<sub className="ml-[1px] text-[11px] opacity-70">pos</sub>
+                </>
+              }
+              max={50}
+              min={-50}
+              onChange={(value) => {
+                const pos = [...node.position] as [number, number, number]
+                pos[2] = value
+                handleUpdate({ position: pos })
+              }}
+              precision={2}
+              step={0.1}
+              unit="m"
+              value={Math.round(node.position[2] * 100) / 100}
+            />
+          </PanelSection>
+
+          <PanelSection title="Size">
+            <SliderControl
+              label={
+                <>
+                  Scale<sub className="ml-[1px] text-[11px] opacity-70">size</sub>
+                </>
+              }
+              max={10}
+              min={0.01}
+              onChange={(value) => {
+                if (value > 0) {
+                  handleUpdate({ scale: value })
+                }
+              }}
+              precision={2}
+              step={0.1}
+              value={Math.round(node.scale * 100) / 100}
+            />
+          </PanelSection>
+
+          <PanelSection title="Opacity">
+            <SliderControl
+              label="Opacity"
+              max={100}
+              min={0}
+              onChange={(v) => handleUpdate({ opacity: v })}
+              precision={0}
+              step={1}
+              unit="%"
+              value={node.opacity}
+            />
+          </PanelSection>
+        </>
       )}
 
       {isGuide && (

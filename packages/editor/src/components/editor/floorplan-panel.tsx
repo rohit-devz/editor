@@ -5346,6 +5346,8 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
 export function FloorplanPanel() {
   const viewportHostRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
+  const displayGuidesRef = useRef<GuideNode[]>([])
+  const allSelectableIdsRef = useRef<string[]>([])
   const floorplanSceneRef = useRef<SVGGElement>(null)
   const panStateRef = useRef<PanState | null>(null)
   const guideInteractionRef = useRef<GuideInteractionState | null>(null)
@@ -5369,6 +5371,7 @@ export function FloorplanPanel() {
   const selectedIds = useViewer((state) => state.selection.selectedIds)
   const previewSelectedIds = useViewer((state) => state.previewSelectedIds)
   const setSelection = useViewer((state) => state.setSelection)
+  const setSelectionRef = useRef(setSelection)
   const setPreviewSelectedIds = useViewer((state) => state.setPreviewSelectedIds)
   const theme = useViewer((state) => state.theme)
   const unit = useViewer((state) => state.unit)
@@ -7958,6 +7961,50 @@ export function FloorplanPanel() {
   }, [movingNode, scheduleMovingFloorplanNodeRefresh])
 
   useEffect(() => {
+    displayGuidesRef.current = displayGuides
+    setSelectionRef.current = setSelection
+
+    // Collect all selectable object IDs for select-all functionality
+    const allIds: string[] = []
+
+    // Add guides
+    allIds.push(...displayGuides.map((g) => g.id))
+
+    // Add walls
+    allIds.push(...wallPolygons.map(({ wall }) => wall.id))
+
+    // Add items
+    allIds.push(...floorplanItemEntries.map(({ item }) => item.id))
+
+    // Add openings
+    allIds.push(...openingsPolygons.map(({ opening }) => opening.id))
+
+    // Add stairs
+    allIds.push(...floorplanStairEntries.map(({ stair }) => stair.id))
+
+    // Add fences
+    allIds.push(...floorplanFenceEntries.map(({ fence }) => fence.id))
+
+    // Add slabs
+    allIds.push(...displaySlabPolygons.map(({ slab }) => slab.id))
+
+    // Add ceilings
+    allIds.push(...ceilingPolygons.map(({ ceiling }) => ceiling.id))
+
+    allSelectableIdsRef.current = allIds
+  }, [
+    displayGuides,
+    setSelection,
+    wallPolygons,
+    floorplanItemEntries,
+    openingsPolygons,
+    floorplanStairEntries,
+    floorplanFenceEntries,
+    displaySlabPolygons,
+    ceilingPolygons,
+  ])
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       const isEditableTarget =
@@ -7971,6 +8018,11 @@ export function FloorplanPanel() {
 
       if (event.key === 'Shift') {
         setShiftPressed(true)
+      }
+
+      if ((event.key === 'a' || event.key === 'A') && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault()
+        setSelectionRef.current({ selectedIds: allSelectableIdsRef.current, zoneId: null })
       }
 
       if (isStairBuildActive && (event.key === 'r' || event.key === 'R')) {

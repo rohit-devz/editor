@@ -28,6 +28,7 @@ import { FencePanel } from './fence-panel'
 import { ItemPanel } from './item-panel'
 import { MobilePanelSheet } from './mobile-panel-sheet'
 import { MobileSelectionBar } from './mobile-selection-bar'
+import { MultiSelectionPanel } from './multi-selection-panel'
 import { getNodeDisplay } from './node-display'
 import { PaintPanel } from './paint-panel'
 import { ReferencePanel } from './reference-panel'
@@ -216,9 +217,13 @@ export function PanelManager() {
     )
   }
 
-  // Show reference panel if a reference is selected
+  // Determine which panel to show
   if (selectedReferenceId) {
     return <ReferencePanel />
+  }
+
+  if (selectedIds.length > 1) {
+    return <MultiSelectionPanel selectedIds={selectedIds} />
   }
 
   if (
