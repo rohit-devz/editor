@@ -164,13 +164,12 @@ export const DoorTool: React.FC = () => {
             wallId: event.node.id,
           })
         } else {
-          // Same wall: update Three.js mesh directly to avoid store churn
-          const draftMesh = sceneRegistry.nodes.get(draftRef.current.id as AnyNodeId)
-          if (draftMesh) {
-            draftMesh.position.set(clampedX, clampedY, 0)
-            draftMesh.rotation.set(0, itemRotation, 0)
-            draftMesh.updateMatrixWorld(true)
-          }
+          // Keep scene store in sync so 2D floorplan opening footprints follow the draft
+          useScene.getState().updateNode(draftRef.current.id, {
+            position: [clampedX, clampedY, 0],
+            rotation: [0, itemRotation, 0],
+            side,
+          })
           markWallDirty(event.node.id)
         }
       }

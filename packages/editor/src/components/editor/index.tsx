@@ -9,7 +9,6 @@ import {
 } from '@pascal-app/core'
 import { type HoverStyles, InteractiveSystem, useViewer, Viewer } from '@pascal-app/viewer'
 import {
-  memo,
   type ReactNode,
   useCallback,
   useEffect,
@@ -569,9 +568,9 @@ function PaintCursorBadge({
   )
 }
 
-// ── Viewer scene content: memoized so <Viewer> doesn't re-render on mode/viewMode changes ──
+// ── Viewer scene content: systems + grid inside <Viewer> (R3F) ──
 
-const ViewerSceneContent = memo(function ViewerSceneContent({
+function ViewerSceneContent({
   isVersionPreviewMode,
   isLoading,
   isFirstPersonMode,
@@ -598,7 +597,6 @@ const ViewerSceneContent = memo(function ViewerSceneContent({
       {!isLoading && !isFirstPersonMode && (
         <Grid cellColor="#aaa" fadeDistance={500} sectionColor="#ccc" />
       )}
-      {!(isLoading || isVersionPreviewMode) && !isFirstPersonMode && <ToolManager />}
       {isFirstPersonMode && <FirstPersonControls />}
       <CustomCameraControls />
       <ThumbnailGenerator onThumbnailCapture={onThumbnailCapture} />
@@ -607,7 +605,7 @@ const ViewerSceneContent = memo(function ViewerSceneContent({
       {isFirstPersonMode && <InteractiveSystem />}
     </>
   )
-})
+}
 
 // ── Delete cursor badge: isolated component so cursor moves don't re-render ViewerCanvas ──
 // Subscribes to mode itself and manages cursor position state independently.
@@ -781,10 +779,9 @@ function PaintCursorLayer({
   )
 }
 
-// ── Viewer canvas: memoized, subscribes to viewMode/floorplanPaneRatio internally ──
-// This prevents Editor from re-rendering when those values change.
+// ── Viewer canvas: subscribes to viewMode / floorplanPaneRatio internally ──
 
-const ViewerCanvas = memo(function ViewerCanvas({
+function ViewerCanvas({
   isVersionPreviewMode,
   isLoading,
   hasLoadedInitialScene,
@@ -851,19 +848,63 @@ const ViewerCanvas = memo(function ViewerCanvas({
 
   const show2d = viewMode === '2d' || viewMode === 'split'
   const show3d = viewMode === '3d' || viewMode === 'split'
+  const is2dOnly = viewMode === '2d'
+
+  const viewerSubtree = (
+    <>
+      <DeleteCursorLayer
+        containerRef={viewer3dRef}
+        isVersionPreviewMode={isVersionPreviewMode}
+      />
+      <PaintCursorLayer
+        containerRef={viewer3dRef}
+        isVersionPreviewMode={isVersionPreviewMode}
+      />
+      {!showLoader && isCameraControlsHintVisible && !isFirstPersonMode ? (
+        <ViewerCanvasControlsHint
+          isPreviewMode={isPreviewMode}
+          onDismiss={dismissCameraControlsHint}
+        />
+      ) : null}
+      <SelectionPersistenceManager enabled={hasLoadedInitialScene && !showLoader} />
+      <Viewer
+        hoverStyles={EDITOR_HOVER_STYLES}
+        selectionManager={isFirstPersonMode ? 'default' : 'custom'}
+      >
+        <ViewerSceneContent
+          isFirstPersonMode={isFirstPersonMode}
+          isLoading={isLoading}
+          isVersionPreviewMode={isVersionPreviewMode}
+          onThumbnailCapture={onThumbnailCapture}
+        />
+        {!(isLoading || isVersionPreviewMode) && !isFirstPersonMode && <ToolManager />}
+      </Viewer>
+    </>
+  )
 
   return (
     <ErrorBoundary fallback={<EditorSceneCrashFallback />}>
-      <div className="flex h-full" ref={viewerAreaRef}>
-        {/* 2D floorplan — always mounted once shown, hidden via CSS to preserve state */}
+      <div
+        className={`h-full min-w-0 flex-1 ${is2dOnly ? 'relative' : 'flex min-h-0'}`}
+        ref={viewerAreaRef}
+      >
+        {/* One Floorplan mount for all modes — layout switches without remounting panel state */}
         <div
-          className="relative h-full flex-shrink-0"
-          style={{
-            width: viewMode === '2d' ? '100%' : `${floorplanPaneRatio * 100}%`,
-            display: show2d ? undefined : 'none',
-          }}
+          className={
+            is2dOnly
+              ? 'absolute inset-0 z-10 flex min-h-0 w-full flex-col'
+              : 'relative h-full min-h-0 flex-shrink-0'
+          }
+          style={
+            is2dOnly
+              ? undefined
+              : {
+                  width: `${floorplanPaneRatio * 100}%`,
+                  display: show2d ? undefined : 'none',
+                }
+          }
         >
-          <div className="h-full w-full overflow-hidden">
+          <div className="h-full w-full min-h-0 overflow-hidden">
             <FloorplanPanel />
           </div>
           {viewMode === 'split' && (
@@ -876,44 +917,28 @@ const ViewerCanvas = memo(function ViewerCanvas({
           )}
         </div>
 
-        {/* 3D viewer — always mounted, hidden via CSS to avoid destroying the WebGL context */}
+        {/* 3D: full-size but hidden under floorplan in 2D-only so Canvas keeps a real viewport */}
         <div
-          className="relative min-w-0 flex-1 overflow-hidden"
+          aria-hidden={is2dOnly || undefined}
+          className={
+            is2dOnly
+              ? 'absolute inset-0 z-0 min-h-0 min-w-0 overflow-hidden'
+              : 'relative min-h-0 min-w-0 flex-1 overflow-hidden'
+          }
           ref={viewer3dRef}
-          style={{ display: show3d ? undefined : 'none' }}
+          style={
+            is2dOnly
+              ? { pointerEvents: 'none', visibility: 'hidden' }
+              : { display: show3d ? undefined : 'none' }
+          }
         >
-          <DeleteCursorLayer
-            containerRef={viewer3dRef}
-            isVersionPreviewMode={isVersionPreviewMode}
-          />
-          <PaintCursorLayer
-            containerRef={viewer3dRef}
-            isVersionPreviewMode={isVersionPreviewMode}
-          />
-          {!showLoader && isCameraControlsHintVisible && !isFirstPersonMode ? (
-            <ViewerCanvasControlsHint
-              isPreviewMode={isPreviewMode}
-              onDismiss={dismissCameraControlsHint}
-            />
-          ) : null}
-          <SelectionPersistenceManager enabled={hasLoadedInitialScene && !showLoader} />
-          <Viewer
-            hoverStyles={EDITOR_HOVER_STYLES}
-            selectionManager={isFirstPersonMode ? 'default' : 'custom'}
-          >
-            <ViewerSceneContent
-              isFirstPersonMode={isFirstPersonMode}
-              isLoading={isLoading}
-              isVersionPreviewMode={isVersionPreviewMode}
-              onThumbnailCapture={onThumbnailCapture}
-            />
-          </Viewer>
+          {viewerSubtree}
         </div>
       </div>
       {!(isLoading || isVersionPreviewMode) && <ZoneLabelEditorSystem />}
     </ErrorBoundary>
   )
-})
+}
 
 export default function Editor({
   layoutVersion = 'v1',

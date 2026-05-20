@@ -117,34 +117,25 @@ function ImportFloorplanButton() {
   const levelId = useViewer((s) => s.selection.levelId)
   const setShowGuides = useViewer((state) => state.setShowGuides)
 
-  console.log('[ImportFloorplanButton] Component rendered, levelId:', levelId)
-
   const handleFileChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0]
-      console.log('[ImportFloorplanButton] File selected:', { file: file?.name, levelId })
       if (!(file && levelId)) {
-        console.log('[ImportFloorplanButton] Missing file or levelId, returning')
         return
       }
       e.target.value = ''
 
       const { uploadHandler } = useUploadStore.getState()
-      console.log('[ImportFloorplanButton] uploadHandler exists?', !!uploadHandler)
       if (!uploadHandler) {
-        console.log('[ImportFloorplanButton] No uploadHandler registered!')
         return
       }
       if (file.size > MAX_FILE_SIZE) {
-        console.log('[ImportFloorplanButton] File too large')
         return
       }
       if (!file.type.startsWith('image/')) {
-        console.log('[ImportFloorplanButton] Not an image type')
         return
       }
 
-      console.log('[ImportFloorplanButton] Calling uploadHandler')
       useUploadStore.getState().clearUpload(levelId)
       uploadHandler('', levelId, file, 'guide')
       setShowGuides(true)
@@ -538,7 +529,6 @@ function ScansControl() {
 // ── Main ViewToggles ────────────────────────────────────────────────────────
 
 export function ViewToggles() {
-  console.log('[ViewToggles] Rendering')
   return (
     <div className="flex items-center gap-1">
       {/* Import floor plan button */}
