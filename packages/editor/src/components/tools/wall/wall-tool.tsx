@@ -1,12 +1,12 @@
 import { emitter, type GridEvent, type LevelNode, useScene, type WallNode } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { DoubleSide, type Group, type Mesh, Shape, ShapeGeometry, Vector3 } from 'three'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { EDITOR_LAYER } from '../../../lib/constants'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import { CursorSphere } from '../shared/cursor-sphere'
-import { createWallOnCurrentLevel, findWallSnapTarget, snapWallDraftPoint, type WallPlanPoint } from './wall-drafting'
+import { createWallOnCurrentLevel, snapWallDraftPoint, type WallPlanPoint } from './wall-drafting'
 
 const WALL_HEIGHT = 2.5
 
@@ -73,7 +73,7 @@ export const WallTool: React.FC = () => {
   const endingPoint = useRef(new Vector3(0, 0, 0))
   const buildingState = useRef(0)
   const shiftPressed = useRef(false)
-  const [isSnapped, setIsSnapped] = useState(false)
+  const lastWallEnd = useRef<[number, number] | null>(null)
 
   useEffect(() => {
     let gridPosition: WallPlanPoint = [0, 0]
@@ -99,12 +99,6 @@ export const WallTool: React.FC = () => {
         endingPoint.current.set(snappedLocal[0], event.localPosition[1], snappedLocal[1])
         cursorRef.current.position.copy(endingPoint.current)
 
-        // Check if this position is snapped to an endpoint
-        const snapTarget = findWallSnapTarget(snappedLocal, walls)
-        const isSnappingToEndpoint = snapTarget &&
-          (Math.abs(snapTarget[0] - snappedLocal[0]) < 0.01 &&
-           Math.abs(snapTarget[1] - snappedLocal[1]) < 0.01)
-        setIsSnapped(!!isSnappingToEndpoint)
 
         // Play snap sound only when the actual wall end position changes
         const currentWallEnd: [number, number] = [snappedLocal[0], snappedLocal[1]]
@@ -120,7 +114,6 @@ export const WallTool: React.FC = () => {
       } else {
         // Not drawing a wall yet, show the snapped anchor point.
         cursorRef.current.position.set(gridPosition[0], event.localPosition[1], gridPosition[1])
-        setIsSnapped(false)
       }
     }
 
@@ -129,7 +122,24 @@ export const WallTool: React.FC = () => {
       const localClick: WallPlanPoint = [event.localPosition[0], event.localPosition[2]]
 
       if (buildingState.current === 0) {
-        const snappedStart = snapWallDraftPoint({ point: localClick, walls })
+        // Check if user clicked near the last wall's endpoint - if so, continue from there
+        let snappedStart: WallPlanPoint
+        if (lastWallEnd.current) {
+          const distToLastEnd = Math.hypot(
+            localClick[0] - lastWallEnd.current[0],
+            localClick[1] - lastWallEnd.current[1]
+          )
+          // If within 1 meter of last wall end, start from there (continuous drawing)
+          if (distToLastEnd < 1.0) {
+            snappedStart = lastWallEnd.current
+          } else {
+            snappedStart = snapWallDraftPoint({ point: localClick, walls })
+            lastWallEnd.current = null
+          }
+        } else {
+          snappedStart = snapWallDraftPoint({ point: localClick, walls })
+        }
+
         gridPosition = snappedStart
         startingPoint.current.set(snappedStart[0], event.localPosition[1], snappedStart[1])
         endingPoint.current.copy(startingPoint.current)
@@ -148,6 +158,8 @@ export const WallTool: React.FC = () => {
         // Both start and end are building-local ✓
         createWallOnCurrentLevel([startingPoint.current.x, startingPoint.current.z], snappedEnd)
         wallPreviewRef.current.visible = false
+        // Store the endpoint for continuous wall drawing
+        lastWallEnd.current = snappedEnd
         buildingState.current = 0
       }
     }
@@ -189,11 +201,8 @@ export const WallTool: React.FC = () => {
 
   return (
     <group>
-      {/* Cursor indicator — changes color when snapping to wall endpoint */}
-      <CursorSphere
-        ref={cursorRef}
-        color={isSnapped ? '#22c55e' : '#818cf8'}
-      />
+      {/* Cursor indicator */}
+      <CursorSphere ref={cursorRef} />
 
       {/* Wall preview */}
       <mesh layers={EDITOR_LAYER} ref={wallPreviewRef} renderOrder={1} visible={false}>

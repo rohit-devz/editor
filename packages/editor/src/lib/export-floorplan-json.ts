@@ -193,6 +193,34 @@ function alongWallScalar(position: unknown): number {
 }
 
 /**
+ * Projects an opening's position from the original wall onto the chain wall direction.
+ * Handles wall flips that occur during chain ordering.
+ *
+ * When a wall is flipped in the export chain, the opening position (stored as distance
+ * from the original wall's start) needs to be recalculated relative to the chain wall's
+ * actual start point.
+ */
+function openingPositionAlongChainWall(
+  openingLocalX: number,
+  originalWall: WallGeom,
+  chainWall: WallGeom,
+): number {
+  // Unit vector of the original wall direction
+  const origDir = unitAlong(originalWall.start, originalWall.end)
+
+  // Opening center in world (plan) space
+  const worldX = originalWall.start[0] + origDir[0] * openingLocalX
+  const worldY = originalWall.start[1] + origDir[1] * openingLocalX
+
+  // Project onto chain wall direction (correctly handles flipped walls)
+  const chainDir = unitAlong(chainWall.start, chainWall.end)
+  const dx = worldX - chainWall.start[0]
+  const dy = worldY - chainWall.start[1]
+
+  return roundNum(dx * chainDir[0] + dy * chainDir[1])
+}
+
+/**
  * Builds a JSON snapshot of walls / doors / windows for the selected level and triggers a download.
  * @returns true if export ran, false if no level is selected
  */
@@ -244,6 +272,10 @@ export function downloadFloorplanJsonForSelectedLevel(): boolean {
     inward_normal: inwardNormalTowardCentroid(w.start, w.end, centroid),
   }))
 
+  // Lookup maps for position projection (handles wall flips in chain)
+  const originalWallById = new Map(wallGeoms.map((w) => [w.id, w]))
+  const chainWallById = new Map(orderedWalls.map((w) => [w.id, w]))
+
   const openings: unknown[] = []
   let openingCount = 0
 
@@ -252,12 +284,22 @@ export function downloadFloorplanJsonForSelectedLevel(): boolean {
     const wallId = (node.wallId ?? node.parentId) as string | undefined
     if (!wallId || !wallIdSet.has(wallId)) continue
 
+    // Project opening position onto the actual chain wall direction
+    // This handles cases where the wall was flipped during chain ordering
+    const originalWall = originalWallById.get(wallId)
+    const chainWall = chainWallById.get(wallId)
+    const rawLocalX = alongWallScalar(node.position)
+    const exportedPosition =
+      originalWall && chainWall
+        ? openingPositionAlongChainWall(rawLocalX, originalWall, chainWall)
+        : rawLocalX
+
     if (node.type === 'door') {
       openings.push({
         id: node.id,
         type: 'door',
         wallId,
-        position: alongWallScalar(node.position),
+        position: exportedPosition,
         width: roundNum(node.width ?? 0.9),
         height: roundNum(node.height ?? 2.1),
       })
@@ -267,7 +309,7 @@ export function downloadFloorplanJsonForSelectedLevel(): boolean {
         id: node.id,
         type: 'window',
         wallId,
-        position: alongWallScalar(node.position),
+        position: exportedPosition,
         width: roundNum(node.width ?? 1.2),
         height: roundNum(node.height ?? 1.2),
       })
