@@ -9,6 +9,7 @@ import {
 } from '@pascal-app/core'
 import { type HoverStyles, InteractiveSystem, useViewer, Viewer } from '@pascal-app/viewer'
 import {
+  memo,
   type ReactNode,
   useCallback,
   useEffect,
@@ -56,6 +57,7 @@ import type { SidebarTab } from '../ui/sidebar/tab-bar'
 import { CustomCameraControls } from './custom-camera-controls'
 import { EditorLayoutV2 } from './editor-layout-v2'
 import { ExportManager } from './export-manager'
+import { FixedFloorplanExportButton } from './fixed-floorplan-export-button'
 import { FirstPersonControls, FirstPersonOverlay } from './first-person-controls'
 import { FloatingActionMenu } from './floating-action-menu'
 import { FloatingBuildingActionMenu } from './floating-building-action-menu'
@@ -570,7 +572,7 @@ function PaintCursorBadge({
 
 // ── Viewer scene content: systems + grid inside <Viewer> (R3F) ──
 
-function ViewerSceneContent({
+const ViewerSceneContent = memo(function ViewerSceneContent({
   isVersionPreviewMode,
   isLoading,
   isFirstPersonMode,
@@ -605,7 +607,7 @@ function ViewerSceneContent({
       {isFirstPersonMode && <InteractiveSystem />}
     </>
   )
-}
+})
 
 // ── Delete cursor badge: isolated component so cursor moves don't re-render ViewerCanvas ──
 // Subscribes to mode itself and manages cursor position state independently.
@@ -781,12 +783,13 @@ function PaintCursorLayer({
 
 // ── Viewer canvas: subscribes to viewMode / floorplanPaneRatio internally ──
 
-function ViewerCanvas({
+const ViewerCanvas = memo(function ViewerCanvas({
   isVersionPreviewMode,
   isLoading,
   hasLoadedInitialScene,
   showLoader,
   isFirstPersonMode,
+  tool,
   onThumbnailCapture,
 }: {
   isVersionPreviewMode: boolean
@@ -794,6 +797,7 @@ function ViewerCanvas({
   hasLoadedInitialScene: boolean
   showLoader: boolean
   isFirstPersonMode: boolean
+  tool: string | null
   onThumbnailCapture?: (blob: Blob, cameraData: SnapshotCameraData) => void
 }) {
   const viewMode = useEditor((s) => s.viewMode)
@@ -938,7 +942,7 @@ function ViewerCanvas({
       {!(isLoading || isVersionPreviewMode) && <ZoneLabelEditorSystem />}
     </ErrorBoundary>
   )
-}
+})
 
 export default function Editor({
   layoutVersion = 'v1',
@@ -979,6 +983,7 @@ export default function Editor({
   const [hasLoadedInitialScene, setHasLoadedInitialScene] = useState(false)
   const isPreviewMode = useEditor((s) => s.isPreviewMode)
   const isFirstPersonMode = useEditor((s) => s.isFirstPersonMode)
+  const tool = useEditor((s) => s.tool)
 
   const sidebarWidth = useSidebarStore((s) => s.width)
   const isSidebarCollapsed = useSidebarStore((s) => s.isCollapsed)
@@ -1077,6 +1082,7 @@ export default function Editor({
       isFirstPersonMode={isFirstPersonMode}
       isLoading={isLoading}
       isVersionPreviewMode={isVersionPreviewMode}
+      tool={tool}
       onThumbnailCapture={onThumbnailCapture}
       showLoader={showLoader}
     />
@@ -1152,6 +1158,7 @@ export default function Editor({
               viewerToolbarLeft={viewerToolbarLeft}
               viewerToolbarRight={viewerToolbarRight}
             />
+            {!showLoader && !isVersionPreviewMode && !isFirstPersonMode && <FixedFloorplanExportButton />}
             {/* First-person overlay — rendered on top of normal layout */}
             {isFirstPersonMode && (
               <div className="fixed inset-0 z-50 pointer-events-none">
@@ -1201,7 +1208,19 @@ export default function Editor({
             </SidebarSlot>
 
             {/* Viewer area */}
-            <div className="relative flex-1 overflow-hidden rounded-xl">{viewerCanvas}</div>
+            <div className="relative flex-1 overflow-hidden rounded-xl">
+              {(viewerToolbarLeft || viewerToolbarRight) && (
+                <div className="pointer-events-none absolute top-3 right-3 left-3 z-[100] flex min-w-0 items-center justify-between gap-2">
+                  <div className="pointer-events-auto flex min-h-0 min-w-0 flex-1 items-center gap-2 overflow-x-auto">
+                    {viewerToolbarLeft}
+                  </div>
+                  <div className="pointer-events-auto flex shrink-0 items-center gap-2">
+                    {viewerToolbarRight}
+                  </div>
+                </div>
+              )}
+              {viewerCanvas}
+            </div>
 
             {/* Fixed UI overlays scoped to the viewer area */}
             <ViewerOverlays left={overlayLeft}>
@@ -1215,6 +1234,7 @@ export default function Editor({
                 <HelperManager />
               </div>
             </ViewerOverlays>
+            {!showLoader && !isVersionPreviewMode && !isFirstPersonMode && <FixedFloorplanExportButton />}
           </>
         )}
       </div>

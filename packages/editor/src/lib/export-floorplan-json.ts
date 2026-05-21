@@ -215,8 +215,8 @@ export function downloadFloorplanJsonForSelectedLevel(): boolean {
     }
     wallGeoms.push({
       id: node.id,
-      start: [node.start[0], node.start[2]] as PlanPoint,
-      end: [node.end[0], node.end[2]] as PlanPoint,
+      start: [node.start[0], node.start[1]] as PlanPoint,
+      end: [node.end[0], node.end[1]] as PlanPoint,
       thickness: node.thickness ?? 0.2,
       height: node.height ?? 2.6,
     })

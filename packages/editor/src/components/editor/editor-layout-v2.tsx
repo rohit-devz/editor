@@ -162,9 +162,11 @@ function RightColumn({
     >
       {/* Viewer toolbar */}
       {(toolbarLeft || toolbarRight) && (
-        <div className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex items-center justify-between gap-2">
-          <div className="pointer-events-auto flex items-center gap-2">{toolbarLeft}</div>
-          <div className="pointer-events-auto flex items-center gap-2">{toolbarRight}</div>
+        <div className="pointer-events-none absolute top-3 right-3 left-3 z-[100] flex min-w-0 items-center justify-between gap-2">
+          <div className="pointer-events-auto flex min-w-0 min-h-0 flex-1 items-center gap-2 overflow-x-auto">
+            {toolbarLeft}
+          </div>
+          <div className="pointer-events-auto flex shrink-0 items-center gap-2">{toolbarRight}</div>
         </div>
       )}
       {/* Canvas area */}

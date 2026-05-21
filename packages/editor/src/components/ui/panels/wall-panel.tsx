@@ -20,6 +20,9 @@ import { PanelSection } from '../controls/panel-section'
 import { SliderControl } from '../controls/slider-control'
 import { PanelWrapper } from './panel-wrapper'
 
+const DEG_TO_RAD = Math.PI / 180
+const RAD_TO_DEG = 180 / Math.PI
+
 export function WallPanel() {
   const selectedId = useViewer((s) => s.selection.selectedIds[0])
   const setSelection = useViewer((s) => s.setSelection)
@@ -79,6 +82,43 @@ export function WallPanel() {
     [node, handleUpdate],
   )
 
+  const handleUpdateRotation = useCallback(
+    (angleInDegrees: number) => {
+      if (!node) return
+
+      const dx = node.end[0] - node.start[0]
+      const dz = node.end[1] - node.start[1]
+      const currentLength = Math.sqrt(dx * dx + dz * dz)
+
+      if (currentLength === 0) return
+
+      const angleInRadians = angleInDegrees * DEG_TO_RAD
+      const newEnd: [number, number] = [
+        node.start[0] + Math.cos(angleInRadians) * currentLength,
+        node.start[1] + Math.sin(angleInRadians) * currentLength,
+      ]
+
+      handleUpdate({ end: newEnd })
+    },
+    [node, handleUpdate],
+  )
+
+  const handleUpdatePositionX = useCallback(
+    (newX: number) => {
+      if (!node) return
+      handleUpdate({ start: [newX, node.start[1]] })
+    },
+    [node, handleUpdate],
+  )
+
+  const handleUpdatePositionZ = useCallback(
+    (newZ: number) => {
+      if (!node) return
+      handleUpdate({ start: [node.start[0], newZ] })
+    },
+    [node, handleUpdate],
+  )
+
   const handleClose = useCallback(() => {
     setSelection({ selectedIds: [] })
   }, [setSelection])
@@ -102,11 +142,15 @@ export function WallPanel() {
   const dx = node.end[0] - node.start[0]
   const dz = node.end[1] - node.start[1]
   const length = getWallCurveLength(node)
+  const rotationInRadians = Math.atan2(dz, dx)
+  const rotationInDegrees = rotationInRadians * RAD_TO_DEG
 
   const height = node.height ?? 2.5
   const thickness = node.thickness ?? 0.1
   const curveOffset = getClampedWallCurveOffset(node)
   const maxCurveOffset = getMaxWallCurveOffset(node)
+  const posX = Math.round(node.start[0] * 100) / 100
+  const posZ = Math.round(node.start[1] * 100) / 100
 
   return (
     <PanelWrapper
@@ -158,6 +202,42 @@ export function WallPanel() {
             value={Math.round(curveOffset * 100) / 100}
           />
         )}
+      </PanelSection>
+
+      <PanelSection title="Position">
+        <SliderControl
+          label="X"
+          max={50}
+          min={-50}
+          onChange={handleUpdatePositionX}
+          precision={2}
+          step={0.1}
+          unit="m"
+          value={posX}
+        />
+        <SliderControl
+          label="Z"
+          max={50}
+          min={-50}
+          onChange={handleUpdatePositionZ}
+          precision={2}
+          step={0.1}
+          unit="m"
+          value={posZ}
+        />
+      </PanelSection>
+
+      <PanelSection title="Rotation">
+        <SliderControl
+          label="Angle"
+          max={360}
+          min={0}
+          onChange={handleUpdateRotation}
+          precision={1}
+          step={1}
+          unit="°"
+          value={rotationInDegrees < 0 ? rotationInDegrees + 360 : rotationInDegrees}
+        />
       </PanelSection>
 
       <PanelSection title="Actions">

@@ -379,17 +379,22 @@ export function ViewerToolbarLeft() {
 
 export function ViewerToolbarRight() {
   return (
-    <div className={TOOLBAR_CONTAINER}>
-      <LevelModeToggle />
-      <WallModeToggle />
-      <GridSnapToggle />
-      <div className="my-1.5 w-px bg-border/50" />
-      <UnitToggle />
-      <ThemeToggle />
-      <CameraModeToggle />
-      <div className="my-1.5 w-px bg-border/50" />
-      <WalkthroughButton />
-      <PreviewButton />
+    <div className="flex min-w-0 max-w-full shrink items-center justify-end gap-2">
+      {/* Segmented controls use overflow-hidden for flush joins; keep wide actions outside so they are not clipped. */}
+      <div className={cn(TOOLBAR_CONTAINER, 'min-w-0 max-w-full shrink')}>
+        <LevelModeToggle />
+        <WallModeToggle />
+        <GridSnapToggle />
+        <div className="my-1.5 w-px shrink-0 bg-border/50" />
+        <UnitToggle />
+        <ThemeToggle />
+        <CameraModeToggle />
+        <div className="my-1.5 w-px shrink-0 bg-border/50" />
+        <WalkthroughButton />
+      </div>
+      <div className="flex shrink-0 items-center gap-2 rounded-xl border border-border bg-background/90 px-1.5 py-0.5 shadow-2xl backdrop-blur-md">
+        <PreviewButton />
+      </div>
     </div>
   )
 }

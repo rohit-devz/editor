@@ -9,7 +9,7 @@ import {
   ViewerToolbarRight,
   useUploadStore,
 } from '@pascal-app/editor'
-	import { GuideNode, saveAsset, ScanNode, useScene } from '@pascal-app/core'
+import { GuideNode, saveAsset, ScanNode, useScene } from '@pascal-app/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
