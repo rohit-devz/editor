@@ -2710,13 +2710,9 @@ function useGuideImageDimensions(url: string | null) {
 function BackgroundGuideOverlayElement({
   guide,
   onSelect,
-  viewBox,
-  surfaceSize,
 }: {
   guide: GuideNode
   onSelect: (guideId: GuideNode['id']) => void
-  viewBox: { minX: number; minY: number; width: number; height: number }
-  surfaceSize: { width: number; height: number }
 }) {
   const resolvedUrl = useResolvedAssetUrl(guide.url)
   const dimensions = useGuideImageDimensions(resolvedUrl)
@@ -2732,11 +2728,11 @@ function BackgroundGuideOverlayElement({
   const screenHeight = screenWidth / aspectRatio
   const rotationDeg = (-guide.rotation[1] * 180) / Math.PI
 
-  // Convert world position to screen coordinates
-  const screenX = ((guide.position[0] - viewBox.minX) / viewBox.width) * surfaceSize.width
-  const screenY = ((guide.position[2] - viewBox.minY) / viewBox.height) * surfaceSize.height
+  // Position as pixel offset from center (use X and Z position values as pixel offsets)
+  const offsetX = guide.position[0]
+  const offsetY = guide.position[2]
 
-  // Fixed screen position - but offset by converted world position
+  // Fixed screen position - always centered, never moves/zooms with viewport, but with pixel offset
   return (
     <div
       onClick={(e) => {
@@ -2745,8 +2741,8 @@ function BackgroundGuideOverlayElement({
       }}
       style={{
         position: 'absolute',
-        left: `${screenX}px`,
-        top: `${screenY}px`,
+        left: `calc(50% + ${offsetX}px)`,
+        top: `calc(50% + ${offsetY}px)`,
         width: `${screenWidth}px`,
         height: `${screenHeight}px`,
         transform: `translate(-50%, -50%) rotate(${rotationDeg}deg)`,
@@ -11349,8 +11345,6 @@ export function FloorplanPanel() {
                   key={guide.id}
                   guide={guide}
                   onSelect={handleGuideSelect}
-                  viewBox={viewBox}
-                  surfaceSize={surfaceSize}
                 />
               ))}
           </div>
