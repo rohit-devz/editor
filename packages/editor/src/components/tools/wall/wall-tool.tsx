@@ -1,12 +1,12 @@
 import { emitter, type GridEvent, type LevelNode, useScene, type WallNode } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DoubleSide, type Group, type Mesh, Shape, ShapeGeometry, Vector3 } from 'three'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { EDITOR_LAYER } from '../../../lib/constants'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import { CursorSphere } from '../shared/cursor-sphere'
-import { createWallOnCurrentLevel, snapWallDraftPoint, type WallPlanPoint } from './wall-drafting'
+import { createWallOnCurrentLevel, findWallSnapTarget, snapWallDraftPoint, type WallPlanPoint } from './wall-drafting'
 
 const WALL_HEIGHT = 2.5
 
@@ -73,6 +73,7 @@ export const WallTool: React.FC = () => {
   const endingPoint = useRef(new Vector3(0, 0, 0))
   const buildingState = useRef(0)
   const shiftPressed = useRef(false)
+  const [isSnapped, setIsSnapped] = useState(false)
 
   useEffect(() => {
     let gridPosition: WallPlanPoint = [0, 0]
@@ -98,6 +99,13 @@ export const WallTool: React.FC = () => {
         endingPoint.current.set(snappedLocal[0], event.localPosition[1], snappedLocal[1])
         cursorRef.current.position.copy(endingPoint.current)
 
+        // Check if this position is snapped to an endpoint
+        const snapTarget = findWallSnapTarget(snappedLocal, walls)
+        const isSnappingToEndpoint = snapTarget &&
+          (Math.abs(snapTarget[0] - snappedLocal[0]) < 0.01 &&
+           Math.abs(snapTarget[1] - snappedLocal[1]) < 0.01)
+        setIsSnapped(!!isSnappingToEndpoint)
+
         // Play snap sound only when the actual wall end position changes
         const currentWallEnd: [number, number] = [snappedLocal[0], snappedLocal[1]]
         if (
@@ -112,6 +120,7 @@ export const WallTool: React.FC = () => {
       } else {
         // Not drawing a wall yet, show the snapped anchor point.
         cursorRef.current.position.set(gridPosition[0], event.localPosition[1], gridPosition[1])
+        setIsSnapped(false)
       }
     }
 
@@ -180,8 +189,11 @@ export const WallTool: React.FC = () => {
 
   return (
     <group>
-      {/* Cursor indicator */}
-      <CursorSphere ref={cursorRef} />
+      {/* Cursor indicator — changes color when snapping to wall endpoint */}
+      <CursorSphere
+        ref={cursorRef}
+        color={isSnapped ? '#22c55e' : '#818cf8'}
+      />
 
       {/* Wall preview */}
       <mesh layers={EDITOR_LAYER} ref={wallPreviewRef} renderOrder={1} visible={false}>
