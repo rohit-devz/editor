@@ -2723,7 +2723,7 @@ function BackgroundGuideOverlayElement({
 
   const aspectRatio = dimensions.width / dimensions.height
   // Scale to viewport: use guide.scale as multiplier of viewport (e.g., 0.5 = 50% of viewport width)
-  const viewportWidthPercent = Math.min(guide.scale * 10, 80) // Max 80% of viewport
+  const viewportWidthPercent = guide.scale * 10 // Scale with no upper limit
   const screenWidth = window.innerWidth * (viewportWidthPercent / 100)
   const screenHeight = screenWidth / aspectRatio
   const rotationDeg = (-guide.rotation[1] * 180) / Math.PI

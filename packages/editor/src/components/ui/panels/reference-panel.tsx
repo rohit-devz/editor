@@ -154,7 +154,7 @@ export function ReferencePanel() {
                   XYZ<sub className="ml-[1px] text-[11px] opacity-70">scale</sub>
                 </>
               }
-              max={10}
+              max={100}
               min={0.01}
               onChange={(value) => {
                 if (value > 0) {
@@ -246,7 +246,7 @@ export function ReferencePanel() {
                   Scale<sub className="ml-[1px] text-[11px] opacity-70">size</sub>
                 </>
               }
-              max={10}
+              max={100}
               min={0.01}
               onChange={(value) => {
                 if (value > 0) {
