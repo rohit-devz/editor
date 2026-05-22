@@ -2022,6 +2022,7 @@ function buildDraftWall(levelId: string, start: WallPlanPoint, end: WallPlanPoin
     end,
     frontSide: 'unknown',
     backSide: 'unknown',
+    opacity: 100,
   }
 }
 

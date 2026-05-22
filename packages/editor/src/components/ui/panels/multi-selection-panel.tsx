@@ -1,8 +1,8 @@
 'use client'
 
-import { type AnyNode, useScene } from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, useScene } from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
 import { useCallback, useMemo } from 'react'
-import useEditor from '../../../store/use-editor'
 import { PanelSection } from '../controls/panel-section'
 import { SliderControl } from '../controls/slider-control'
 import { PanelWrapper } from './panel-wrapper'
@@ -10,13 +10,13 @@ import { PanelWrapper } from './panel-wrapper'
 export function MultiSelectionPanel({ selectedIds }: { selectedIds: string[] }) {
   const updateNode = useScene((s) => s.updateNode)
   const nodes = useScene((s) => s.nodes)
-  const setSelection = useEditor((s) => s.setSelection)
+  const setSelection = useViewer((s) => s.setSelection)
 
   if (selectedIds.length === 0) return null
 
   const selectedNodes = useMemo(() => {
     return selectedIds
-      .map((id) => nodes[id])
+      .map((id) => nodes[id as AnyNodeId])
       .filter((node): node is AnyNode => node !== undefined)
   }, [selectedIds, nodes])
 
@@ -42,6 +42,8 @@ export function MultiSelectionPanel({ selectedIds }: { selectedIds: string[] }) 
 
   // Get first node's values for display
   const firstNode = selectedNodes[0]
+  if (!firstNode) return null
+
   const firstPosition = 'position' in firstNode && Array.isArray(firstNode.position)
     ? firstNode.position
     : [0, 0, 0]
@@ -95,7 +97,7 @@ export function MultiSelectionPanel({ selectedIds }: { selectedIds: string[] }) 
             precision={2}
             step={0.1}
             unit="m"
-            value={Math.round(firstPosition[0] * 100) / 100}
+            value={Math.round(((firstPosition?.[0] ?? 0) * 100)) / 100}
           />
           <SliderControl
             label={
@@ -115,7 +117,7 @@ export function MultiSelectionPanel({ selectedIds }: { selectedIds: string[] }) 
             precision={2}
             step={0.1}
             unit="m"
-            value={Math.round(firstPosition[1] * 100) / 100}
+            value={Math.round(((firstPosition?.[1] ?? 0) * 100)) / 100}
           />
           <SliderControl
             label={
@@ -135,7 +137,7 @@ export function MultiSelectionPanel({ selectedIds }: { selectedIds: string[] }) 
             precision={2}
             step={0.1}
             unit="m"
-            value={Math.round(firstPosition[2] * 100) / 100}
+            value={Math.round(((firstPosition?.[2] ?? 0) * 100)) / 100}
           />
         </PanelSection>
       )}
@@ -161,7 +163,7 @@ export function MultiSelectionPanel({ selectedIds }: { selectedIds: string[] }) 
             precision={0}
             step={1}
             unit="°"
-            value={Math.round((firstRotation[1] * 180) / Math.PI)}
+            value={Math.round(((firstRotation?.[1] ?? 0) * 180) / Math.PI)}
           />
         </PanelSection>
       )}
@@ -285,7 +287,7 @@ export function MultiSelectionPanel({ selectedIds }: { selectedIds: string[] }) 
                 step={0.1}
                 unit="m"
                 value={Math.round(
-                  (selectedNodes.find((n: any) => n.type === 'wall')?.start?.[0] ?? 0) * 100,
+                  ((selectedNodes.find((n: any) => n.type === 'wall') as any)?.start?.[0] ?? 0) * 100,
                 ) / 100}
               />
               <SliderControl
@@ -307,7 +309,7 @@ export function MultiSelectionPanel({ selectedIds }: { selectedIds: string[] }) 
                 step={0.1}
                 unit="m"
                 value={Math.round(
-                  (selectedNodes.find((n: any) => n.type === 'wall')?.start?.[1] ?? 0) * 100,
+                  ((selectedNodes.find((n: any) => n.type === 'wall') as any)?.start?.[1] ?? 0) * 100,
                 ) / 100}
               />
               <SliderControl
@@ -329,7 +331,7 @@ export function MultiSelectionPanel({ selectedIds }: { selectedIds: string[] }) 
                 step={0.1}
                 unit="m"
                 value={Math.round(
-                  (selectedNodes.find((n: any) => n.type === 'wall')?.end?.[0] ?? 0) * 100,
+                  ((selectedNodes.find((n: any) => n.type === 'wall') as any)?.end?.[0] ?? 0) * 100,
                 ) / 100}
               />
               <SliderControl
@@ -351,7 +353,7 @@ export function MultiSelectionPanel({ selectedIds }: { selectedIds: string[] }) 
                 step={0.1}
                 unit="m"
                 value={Math.round(
-                  (selectedNodes.find((n: any) => n.type === 'wall')?.end?.[1] ?? 0) * 100,
+                  ((selectedNodes.find((n: any) => n.type === 'wall') as any)?.end?.[1] ?? 0) * 100,
                 ) / 100}
               />
             </>

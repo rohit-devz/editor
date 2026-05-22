@@ -139,6 +139,7 @@ function buildDraftWall(start: WallPlanPoint, end: WallPlanPoint): WallNode {
     thickness: DRAFT_WALL_THICKNESS,
     frontSide: 'unknown',
     backSide: 'unknown',
+    opacity: 100,
   }
 }
 

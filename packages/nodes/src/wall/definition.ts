@@ -34,6 +34,7 @@ export const wallDefinition: NodeDefinition<typeof WallNode> = {
     end: [3, 0],
     frontSide: 'unknown',
     backSide: 'unknown',
+    opacity: 100,
   }),
 
   capabilities: {

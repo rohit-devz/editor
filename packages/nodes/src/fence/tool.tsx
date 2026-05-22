@@ -131,6 +131,7 @@ function toMiterWall(segment: SegmentLike): WallNode {
     curveOffset: segment.curveOffset,
     frontSide: 'unknown',
     backSide: 'unknown',
+    opacity: 100,
   }
 }
 
