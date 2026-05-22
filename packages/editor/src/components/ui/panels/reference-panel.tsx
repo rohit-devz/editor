@@ -57,15 +57,15 @@ export function ReferencePanel() {
                   X<sub className="ml-[1px] text-[11px] opacity-70">pos</sub>
                 </>
               }
-              max={50}
-              min={-50}
+              max={500}
+              min={-500}
               onChange={(value) => {
                 const pos = [...node.position] as [number, number, number]
                 pos[0] = value
                 handleUpdate({ position: pos })
               }}
               precision={2}
-              step={0.1}
+              step={1}
               unit="m"
               value={Math.round(node.position[0] * 100) / 100}
             />
@@ -75,15 +75,15 @@ export function ReferencePanel() {
                   Y<sub className="ml-[1px] text-[11px] opacity-70">pos</sub>
                 </>
               }
-              max={50}
-              min={-50}
+              max={500}
+              min={-500}
               onChange={(value) => {
                 const pos = [...node.position] as [number, number, number]
                 pos[1] = value
                 handleUpdate({ position: pos })
               }}
               precision={2}
-              step={0.1}
+              step={1}
               unit="m"
               value={Math.round(node.position[1] * 100) / 100}
             />
@@ -93,15 +93,15 @@ export function ReferencePanel() {
                   Z<sub className="ml-[1px] text-[11px] opacity-70">pos</sub>
                 </>
               }
-              max={50}
-              min={-50}
+              max={500}
+              min={-500}
               onChange={(value) => {
                 const pos = [...node.position] as [number, number, number]
                 pos[2] = value
                 handleUpdate({ position: pos })
               }}
               precision={2}
-              step={0.1}
+              step={1}
               unit="m"
               value={Math.round(node.position[2] * 100) / 100}
             />
@@ -162,7 +162,7 @@ export function ReferencePanel() {
                 }
               }}
               precision={2}
-              step={0.1}
+              step={1}
               value={Math.round(node.scale * 100) / 100}
             />
 
@@ -189,15 +189,15 @@ export function ReferencePanel() {
                   X<sub className="ml-[1px] text-[11px] opacity-70">pos</sub>
                 </>
               }
-              max={50}
-              min={-50}
+              max={500}
+              min={-500}
               onChange={(value) => {
                 const pos = [...node.position] as [number, number, number]
                 pos[0] = value
                 handleUpdate({ position: pos })
               }}
               precision={2}
-              step={0.1}
+              step={1}
               unit="m"
               value={Math.round(node.position[0] * 100) / 100}
             />
@@ -207,15 +207,15 @@ export function ReferencePanel() {
                   Y<sub className="ml-[1px] text-[11px] opacity-70">pos</sub>
                 </>
               }
-              max={50}
-              min={-50}
+              max={500}
+              min={-500}
               onChange={(value) => {
                 const pos = [...node.position] as [number, number, number]
                 pos[1] = value
                 handleUpdate({ position: pos })
               }}
               precision={2}
-              step={0.1}
+              step={1}
               unit="m"
               value={Math.round(node.position[1] * 100) / 100}
             />
@@ -225,15 +225,15 @@ export function ReferencePanel() {
                   Z<sub className="ml-[1px] text-[11px] opacity-70">pos</sub>
                 </>
               }
-              max={50}
-              min={-50}
+              max={500}
+              min={-500}
               onChange={(value) => {
                 const pos = [...node.position] as [number, number, number]
                 pos[2] = value
                 handleUpdate({ position: pos })
               }}
               precision={2}
-              step={0.1}
+              step={1}
               unit="m"
               value={Math.round(node.position[2] * 100) / 100}
             />
@@ -254,7 +254,7 @@ export function ReferencePanel() {
                 }
               }}
               precision={2}
-              step={0.1}
+              step={1}
               value={Math.round(node.scale * 100) / 100}
             />
           </PanelSection>

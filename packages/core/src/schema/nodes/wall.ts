@@ -23,6 +23,7 @@ export const WallNode = BaseNode.extend({
   thickness: z.number().optional(),
   height: z.number().optional(),
   curveOffset: z.number().optional(),
+  opacity: z.number().min(0).max(100).default(100),
   // e.g., start/end points for path
   start: z.tuple([z.number(), z.number()]),
   end: z.tuple([z.number(), z.number()]),

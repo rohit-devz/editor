@@ -137,6 +137,13 @@ export function WallPanel() {
     setSelection({ selectedIds: [] })
   }, [node, setCurvingWall, setSelection])
 
+  const handleUpdateOpacity = useCallback(
+    (newOpacity: number) => {
+      handleUpdate({ opacity: Math.max(0, Math.min(100, newOpacity)) })
+    },
+    [handleUpdate],
+  )
+
   if (!(node && node.type === 'wall' && selectedId)) return null
 
   const dx = node.end[0] - node.start[0]
@@ -237,6 +244,19 @@ export function WallPanel() {
           step={1}
           unit="°"
           value={rotationInDegrees < 0 ? rotationInDegrees + 360 : rotationInDegrees}
+        />
+      </PanelSection>
+
+      <PanelSection title="Opacity">
+        <SliderControl
+          label="Opacity"
+          max={100}
+          min={0}
+          onChange={handleUpdateOpacity}
+          precision={0}
+          step={1}
+          unit="%"
+          value={node.opacity ?? 100}
         />
       </PanelSection>
 

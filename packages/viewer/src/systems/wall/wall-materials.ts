@@ -62,16 +62,26 @@ const dotPattern = Fn(() => {
   return dots.mul(yFade)
 })
 
-function getSurfaceVisibleMaterial(spec: WallSurfaceMaterialSpec): Material {
+function getSurfaceVisibleMaterial(spec: WallSurfaceMaterialSpec, opacity?: number): Material {
+  let material: Material
   if (spec.materialPreset) {
-    return createMaterialFromPresetRef(spec.materialPreset) ?? baseMaterial
+    material = createMaterialFromPresetRef(spec.materialPreset) ?? baseMaterial
+  } else if (spec.material) {
+    material = createMaterial(spec.material)
+  } else {
+    material = baseMaterial
   }
 
-  if (spec.material) {
-    return createMaterial(spec.material)
+  if (opacity !== undefined && opacity < 100) {
+    const opacityDecimal = opacity / 100
+    const cloned = material.clone() as Material & { transparent?: boolean; opacity?: number }
+    cloned.transparent = true
+    cloned.opacity = opacityDecimal
+    cloned.needsUpdate = true
+    return cloned
   }
 
-  return baseMaterial
+  return material
 }
 
 function getSurfaceColor(spec: WallSurfaceMaterialSpec, fallback = DEFAULT_WALL_COLOR): string {
@@ -157,6 +167,7 @@ export function getWallMaterialHash(wallNode: WallNode): string {
     exterior: getWallSurfaceMaterialSignature(
       getEffectiveWallSurfaceMaterial(wallNode, 'exterior'),
     ),
+    opacity: wallNode.opacity ?? 100,
   })
 }
 
@@ -181,11 +192,12 @@ export function getMaterialsForWall(wallNode: WallNode): WallMaterials {
 
   const interiorSpec = getEffectiveWallSurfaceMaterial(wallNode, 'interior')
   const exteriorSpec = getEffectiveWallSurfaceMaterial(wallNode, 'exterior')
+  const wallOpacity = wallNode.opacity ?? 100
 
   const visible: WallMaterialArray = [
     baseMaterial,
-    getSurfaceVisibleMaterial(interiorSpec),
-    getSurfaceVisibleMaterial(exteriorSpec),
+    getSurfaceVisibleMaterial(interiorSpec, wallOpacity),
+    getSurfaceVisibleMaterial(exteriorSpec, wallOpacity),
   ]
 
   const invisible: WallMaterialArray = [
