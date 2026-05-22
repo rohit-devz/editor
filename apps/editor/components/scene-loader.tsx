@@ -1,18 +1,18 @@
 'use client'
 
+// Node registry bootstrap is loaded once at the root via
+// `<ClientBootstrap>` in `app/layout.tsx` — no per-page side-effect
+// import here.
 import {
   applySceneGraphToEditor,
   Editor,
   type SceneGraph,
   type SidebarTab,
-  ViewerToolbarLeft,
-  ViewerToolbarRight,
-  useUploadStore,
 } from '@pascal-app/editor'
-import { GuideNode, saveAsset, ScanNode, useScene } from '@pascal-app/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { CommunityViewerToolbarLeft, CommunityViewerToolbarRight } from './viewer-toolbar'
 
 export interface SceneMeta {
   id: string
@@ -142,33 +142,6 @@ export function SceneLoader({ initialScene, meta }: SceneLoaderProps) {
     return () => source.close()
   }, [meta.id])
 
-  useEffect(() => {
-    const handler = async (_projectId: string, levelId: string, file: File, type: 'scan' | 'guide') => {
-      const store = useUploadStore.getState()
-      store.startUpload(levelId, type, file.name)
-      try {
-        store.setStatus(levelId, 'uploading')
-        const assetUrl = await saveAsset(file)
-        store.setProgress(levelId, 100)
-        store.setStatus(levelId, 'confirming')
-
-        if (type === 'guide') {
-          const guide = GuideNode.parse({ url: assetUrl, opacity: 100 })
-          useScene.getState().createNode(guide, levelId as string)
-        } else {
-          const scan = ScanNode.parse({ url: assetUrl })
-          useScene.getState().createNode(scan, levelId as string)
-        }
-
-        store.setResult(levelId, assetUrl)
-      } catch (err) {
-        store.setError(levelId, err instanceof Error ? err.message : 'Upload failed')
-      }
-    }
-    useUploadStore.getState().registerUploadHandler(handler)
-    return () => useUploadStore.getState().unregisterUploadHandler()
-  }, [])
-
   const handleThumb = useCallback(
     async (_blob: Blob) => {
       // TODO(phase7): upload thumbnail via POST /api/scenes/[id]/thumbnail.
@@ -228,12 +201,9 @@ export function SceneLoader({ initialScene, meta }: SceneLoaderProps) {
         onSave={handleSave}
         onThumbnailCapture={handleThumb}
         projectId={meta.projectId ?? 'default'}
-        sitePanelProps={{
-          projectId: meta.projectId ?? 'default',
-        }}
         sidebarTabs={SIDEBAR_TABS}
-        viewerToolbarLeft={<ViewerToolbarLeft />}
-        viewerToolbarRight={<ViewerToolbarRight />}
+        viewerToolbarLeft={<CommunityViewerToolbarLeft />}
+        viewerToolbarRight={<CommunityViewerToolbarRight />}
       />
     </div>
   )

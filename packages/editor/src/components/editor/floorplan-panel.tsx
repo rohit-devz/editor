@@ -2,46 +2,51 @@
 
 import { Icon } from '@iconify/react'
 import {
+  type AnyNode,
   type AnyNodeId,
   type BuildingNode,
   type CeilingNode,
+  type ColumnNode,
   calculateLevelMiters,
-  DoorNode,
+  type DoorNode,
+  type ElevatorNode,
   emitter,
   type FenceNode,
   type GridEvent,
   type GuideNode,
+  getRenderableSlabPolygon,
   getWallChordFrame,
-  getWallCurveFrameAt,
   getWallCurveLength,
-  getWallMidpointHandlePoint,
   getWallPlanFootprint,
   type ItemNode,
-  ItemNode as ItemNodeSchema,
   isCurvedWall,
   type LevelNode,
   loadAssetUrl,
+  nodeRegistry,
   normalizeWallCurveOffset,
   type Point2D,
   type RoofNode,
   type RoofSegmentNode,
   type SiteNode,
   SlabNode,
+  type SpawnNode,
   type StairNode,
   StairNode as StairNodeSchema,
   type StairSegmentNode,
   StairSegmentNode as StairSegmentNodeSchema,
   sampleWallCenterline,
   sceneRegistry,
+  useInteractive,
+  useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
   type WallNode,
-  WindowNode,
+  type WindowNode,
   ZoneNode as ZoneNodeSchema,
   type ZoneNode as ZoneNodeType,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { Command } from 'lucide-react'
+import { Command, Ruler } from 'lucide-react'
 import {
   memo,
   type MouseEvent as ReactMouseEvent,
@@ -53,31 +58,31 @@ import {
   useState,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { useShallow } from 'zustand/react/shallow'
 import {
   buildFloorplanItemEntry,
   buildFloorplanStairEntry as buildSharedFloorplanStairEntry,
+  collectLevelDescendants,
   getFloorplanWall as getSharedFloorplanWall,
   rotatePlanVector as rotateSharedPlanVector,
   type FloorplanNodeTransform as SharedFloorplanNodeTransform,
 } from '../../lib/floorplan'
-import { duplicateRoofSubtree } from '../../lib/roof-duplication'
+import { guideEmitter } from '../../lib/guide-events'
 import { sfxEmitter } from '../../lib/sfx-bus'
-import { duplicateStairSubtree } from '../../lib/stair-duplication'
 import { cn } from '../../lib/utils'
+import type { GuideUiState } from '../../store/use-editor'
 import useEditor from '../../store/use-editor'
-import { FloorplanActionMenuLayer as Editor2dFloorplanActionMenuLayer } from '../editor-2d/floorplan-action-menu-layer'
 import { FloorplanCursorIndicatorOverlay as Editor2dFloorplanCursorIndicatorOverlay } from '../editor-2d/floorplan-cursor-indicator-overlay'
+import { FloorplanSiteKeyHandler } from '../editor-2d/floorplan-hotkey-handlers'
+import { FloorplanRegistryActionMenu } from '../editor-2d/floorplan-registry-action-menu'
+import { FloorplanRegistryMoveOverlay } from '../editor-2d/floorplan-registry-move-overlay'
 import {
-  FloorplanDuplicateHotkey,
-  FloorplanSiteKeyHandler,
-} from '../editor-2d/floorplan-hotkey-handlers'
+  type FloorplanRenderContextValue,
+  FloorplanRenderProvider,
+} from '../editor-2d/floorplan-render-context'
 import { FloorplanDraftLayer } from '../editor-2d/renderers/floorplan-draft-layer'
 import { FloorplanMarqueeLayer } from '../editor-2d/renderers/floorplan-marquee-layer'
-import {
-  FloorplanMeasurementsLayer,
-  type LinearMeasurementOverlay,
-} from '../editor-2d/renderers/floorplan-measurements-layer'
-import { FloorplanRoofLayer } from '../editor-2d/renderers/floorplan-roof-layer'
+import { FloorplanRegistryLayer } from '../editor-2d/renderers/floorplan-registry-layer'
 import { FloorplanStairLayer } from '../editor-2d/renderers/floorplan-stair-layer'
 import { buildSvgPolylinePath, formatPolygonPath, getArcPlanPoint } from '../editor-2d/svg-paths'
 import { snapFenceDraftPoint } from '../tools/fence/fence-drafting'
@@ -118,6 +123,8 @@ const PANEL_DEFAULT_BOTTOM_OFFSET = 96
 const MIN_GRID_SCREEN_SPACING = 12
 const GRID_COORDINATE_PRECISION = 6
 const MAJOR_GRID_STEP = WALL_GRID_STEP * 2
+const FLOORPLAN_MINOR_GRID_STROKE_WIDTH = 0.14
+const FLOORPLAN_MAJOR_GRID_STROKE_WIDTH = 0.26
 const FLOORPLAN_WALL_THICKNESS_SCALE = 1.18
 const FLOORPLAN_MIN_VISIBLE_WALL_THICKNESS = 0.13
 const FLOORPLAN_MAX_EXTRA_THICKNESS = 0.035
@@ -127,48 +134,39 @@ const EDITOR_CURSOR = "url('/cursor.svg') 4 2, default"
 const FLOORPLAN_CURSOR_INDICATOR_LINE_HEIGHT = 18
 const FLOORPLAN_CURSOR_BADGE_OFFSET_X = 14
 const FLOORPLAN_CURSOR_BADGE_OFFSET_Y = 14
-const FLOORPLAN_CURSOR_MARKER_CORE_RADIUS = 0.06
-const FLOORPLAN_CURSOR_MARKER_GLOW_RADIUS = 0.2
+const FLOORPLAN_CURSOR_MARKER_CORE_RADIUS_PX = 3
+const FLOORPLAN_CURSOR_MARKER_GLOW_RADIUS_PX = 10
+const FLOORPLAN_DRAFT_ANCHOR_RADIUS_PX = 7
+const FLOORPLAN_ENDPOINT_HANDLE_RADIUS_PX = 7
+const FLOORPLAN_ENDPOINT_HANDLE_SELECTED_RADIUS_PX = 8
+const FLOORPLAN_ENDPOINT_HANDLE_ACTIVE_RADIUS_PX = 9
+const FLOORPLAN_ENDPOINT_HANDLE_DOT_RADIUS_PX = 3
+const FLOORPLAN_ENDPOINT_HANDLE_ACTIVE_DOT_RADIUS_PX = 4
+const FLOORPLAN_CURVE_HANDLE_DOT_RADIUS_PX = 3
+const FLOORPLAN_POLYGON_VERTEX_RADIUS_PX = 6.5
+const FLOORPLAN_POLYGON_VERTEX_ACTIVE_RADIUS_PX = 7.5
+const FLOORPLAN_POLYGON_VERTEX_DOT_RADIUS_PX = 2.5
+const FLOORPLAN_POLYGON_VERTEX_ACTIVE_DOT_RADIUS_PX = 3
+const FLOORPLAN_POLYGON_MIDPOINT_RADIUS_PX = 4
+const FLOORPLAN_POLYGON_MIDPOINT_HOVER_RADIUS_PX = 4.6
+const FLOORPLAN_POLYGON_MIDPOINT_DOT_RADIUS_PX = 1.8
+const FLOORPLAN_POLYGON_EDGE_HIT_STROKE_WIDTH_PX = 30
+const FLOORPLAN_POLYGON_EDGE_HOVER_GLOW_STROKE_WIDTH_PX = 12
+const FLOORPLAN_POLYGON_EDGE_VISIBLE_STROKE_WIDTH_PX = 4
 const FLOORPLAN_MARQUEE_OUTLINE_WIDTH = 0.055
 const FLOORPLAN_MARQUEE_GLOW_WIDTH = 0.14
 const FLOORPLAN_HOVER_TRANSITION = 'opacity 180ms cubic-bezier(0.2, 0, 0, 1)'
 const FLOORPLAN_WALL_HIT_STROKE_WIDTH = 18
-const FLOORPLAN_WALL_HOVER_GLOW_STROKE_WIDTH = 18
-const FLOORPLAN_WALL_HOVER_RING_STROKE_WIDTH = 8
+const FLOORPLAN_WALL_STROKE_WIDTH = '1'
 const FLOORPLAN_OPENING_HIT_STROKE_WIDTH = 16
+const noopFloorplanStairHandler = () => {}
 const FLOORPLAN_OPENING_STROKE_WIDTH = 0.05
-const FLOORPLAN_OPENING_DETAIL_STROKE_WIDTH = 0.02
-const FLOORPLAN_OPENING_DASHED_STROKE_WIDTH = 0.02
 const FLOORPLAN_ENDPOINT_HIT_STROKE_WIDTH = 18
 const FLOORPLAN_ENDPOINT_HOVER_GLOW_STROKE_WIDTH = 16
 const FLOORPLAN_ENDPOINT_HOVER_RING_STROKE_WIDTH = 7
 const FLOORPLAN_MARQUEE_DRAG_THRESHOLD_PX = 4
-const FLOORPLAN_MEASUREMENT_OFFSET = 0.46
-const FLOORPLAN_MEASUREMENT_EXTENSION_OVERSHOOT = 0.08
-const FLOORPLAN_MEASUREMENT_LINE_OUTLINE_WIDTH = 0
-const FLOORPLAN_MEASUREMENT_LINE_OUTLINE_OPACITY = 0
-const FLOORPLAN_MEASUREMENT_LABEL_FONT_SIZE = 0.15
-const FLOORPLAN_MEASUREMENT_LABEL_STROKE_WIDTH = 0
-const FLOORPLAN_MEASUREMENT_LABEL_GAP = 0.56
-const FLOORPLAN_MEASUREMENT_LABEL_LINE_PADDING = 0.14
-const FLOORPLAN_WALL_OUTER_MEASUREMENT_OFFSET = 0.34
-const FLOORPLAN_WALL_INNER_MEASUREMENT_OFFSET = 0.24
-const FLOORPLAN_WALL_OUTER_MEASUREMENT_STROKE = 'rgba(59, 130, 246, 0.95)'
-const FLOORPLAN_WALL_OUTER_MEASUREMENT_TEXT = 'rgba(37, 99, 235, 0.98)'
-const FLOORPLAN_WALL_OUTER_MEASUREMENT_EXTENSION = 'rgba(96, 165, 250, 0.9)'
-const FLOORPLAN_WALL_INNER_MEASUREMENT_STROKE = 'rgba(96, 165, 250, 0.95)'
-const FLOORPLAN_WALL_INNER_MEASUREMENT_TEXT = 'rgba(59, 130, 246, 0.98)'
-const FLOORPLAN_WALL_INNER_MEASUREMENT_EXTENSION = 'rgba(147, 197, 253, 0.9)'
-const FLOORPLAN_OPENING_MEASUREMENT_STROKE = 'rgba(249, 115, 22, 0.98)'
-const FLOORPLAN_OPENING_MEASUREMENT_TEXT = 'rgba(234, 88, 12, 0.98)'
-const FLOORPLAN_OPENING_MEASUREMENT_EXTENSION = 'rgba(251, 146, 60, 0.9)'
-const FLOORPLAN_ITEM_DIMENSION_OFFSET = 0.24
-const FLOORPLAN_ITEM_CLEARANCE_MAX_DISTANCE = 12
-const FLOORPLAN_ITEM_CLEARANCE_MIN_DISTANCE = 0.05
-const FLOORPLAN_ITEM_CLEARANCE_EDGE_PARALLEL_THRESHOLD = 0.65
 const FLOORPLAN_ACTION_MENU_HORIZONTAL_PADDING = 60
 const FLOORPLAN_ACTION_MENU_MIN_ANCHOR_Y = 56
-const FLOORPLAN_ACTION_MENU_OFFSET_Y = 10
 const FLOORPLAN_DEFAULT_WINDOW_LOCAL_Y = 1.5
 
 // Match the guide plane footprint used in the 3D renderer so the 2D overlay aligns.
@@ -183,8 +181,7 @@ const FLOORPLAN_GUIDE_HANDLE_HINT_PADDING_Y = 48
 const FLOORPLAN_GUIDE_ROTATION_SNAP_DEGREES = 45
 const FLOORPLAN_GUIDE_ROTATION_FINE_SNAP_DEGREES = 1
 const FLOORPLAN_SITE_COLOR = '#10b981'
-const FLOORPLAN_NODE_FOOTPRINT_STROKE_WIDTH = FLOORPLAN_OPENING_STROKE_WIDTH / 2
-const FLOORPLAN_NODE_FOOTPRINT_CROSS_STROKE_WIDTH = FLOORPLAN_NODE_FOOTPRINT_STROKE_WIDTH * 0.7
+const FLOORPLAN_VIEW_ROTATION_DEG = 90
 type FloorplanViewport = {
   centerX: number
   centerY: number
@@ -301,6 +298,21 @@ type PendingFenceDragState = {
   startClientY: number
 }
 
+type ElevatorResizeHandle =
+  | 'width-negative'
+  | 'width-positive'
+  | 'depth-negative'
+  | 'depth-positive'
+
+type ElevatorResizeDragState = {
+  center: Point2D
+  elevatorId: ElevatorNode['id']
+  handle: ElevatorResizeHandle
+  pointerId: number
+  rotation: number
+  shaftWallThickness: number
+}
+
 const GUIDE_CORNERS = ['nw', 'ne', 'se', 'sw'] as const
 
 type GuideCorner = (typeof GUIDE_CORNERS)[number]
@@ -312,6 +324,21 @@ type GuideTransformDraft = {
   position: WallPlanPoint
   scale: number
   rotation: number
+}
+
+type ReferenceScaleUnit = 'meters' | 'centimeters' | 'feet' | 'inches'
+
+type ReferenceScaleDraft = {
+  guideId: GuideNode['id']
+  start: WallPlanPoint | null
+  cursor: WallPlanPoint | null
+}
+
+type PendingReferenceScale = {
+  guideId: GuideNode['id']
+  start: WallPlanPoint
+  end: WallPlanPoint
+  measuredLengthUnits: number
 }
 
 type GuideHandleHintAnchor = {
@@ -348,17 +375,6 @@ type WallCurveDraft = {
   curveOffset: number
 }
 
-type SlabBoundaryDraft = {
-  slabId: SlabNode['id']
-  polygon: WallPlanPoint[]
-}
-
-type SlabVertexDragState = {
-  pointerId: number
-  slabId: SlabNode['id']
-  vertexIndex: number
-}
-
 type SiteBoundaryDraft = {
   siteId: SiteNode['id']
   polygon: WallPlanPoint[]
@@ -367,17 +383,6 @@ type SiteBoundaryDraft = {
 type SiteVertexDragState = {
   pointerId: number
   siteId: SiteNode['id']
-  vertexIndex: number
-}
-
-type ZoneBoundaryDraft = {
-  zoneId: ZoneNodeType['id']
-  polygon: WallPlanPoint[]
-}
-
-type ZoneVertexDragState = {
-  pointerId: number
-  zoneId: ZoneNodeType['id']
   vertexIndex: number
 }
 
@@ -407,6 +412,8 @@ type SlabPolygonEntry = {
   slab: SlabNode
   polygon: Point2D[]
   holes: Point2D[][]
+  visualPolygon: Point2D[]
+  visualHoles: Point2D[][]
   path: string
 }
 
@@ -452,6 +459,68 @@ type FloorplanItemEntry = {
   rotation: number
   width: number
   depth: number
+}
+
+type FloorplanSpawnEntry = {
+  spawn: SpawnNode
+  position: Point2D
+  rotation: number
+}
+
+type FloorplanColumnEntry = {
+  column: ColumnNode
+  points: string
+  polygon: Point2D[]
+}
+
+type FloorplanElevatorServedLevel = {
+  id: LevelNode['id']
+  isCurrent: boolean
+  isDisabled: boolean
+  isQueued: boolean
+  isServiceOnly: boolean
+  isTarget: boolean
+  label: string
+}
+
+type FloorplanElevatorEntry = {
+  cabCenterLocalY: number
+  cabDepth: number
+  cabWidth: number
+  center: Point2D
+  doorStyle: ElevatorNode['doorStyle']
+  doorWidth: number
+  elevator: ElevatorNode
+  frontEdge: FloorplanLineSegment
+  frontNormal: Point2D
+  isCarOnLevel: boolean
+  isQueuedLevel: boolean
+  isTargetLevel: boolean
+  outerHalfDepth: number
+  outerHalfWidth: number
+  points: string
+  polygon: Point2D[]
+  rotation: number
+  servedLevels: FloorplanElevatorServedLevel[]
+  shaftDepth: number
+  shaftWallThickness: number
+  shaftWidth: number
+}
+
+type ReferenceFloorData = {
+  ceilingPolygons: CeilingPolygonEntry[]
+  columnEntries: ReferenceFloorColumnEntry[]
+  fenceEntries: FloorplanFenceEntry[]
+  itemEntries: FloorplanItemEntry[]
+  openingPolygons: OpeningPolygonEntry[]
+  slabPolygons: SlabPolygonEntry[]
+  wallPolygons: WallPolygonEntry[]
+}
+
+type ReferenceFloorColumnEntry = {
+  column: ColumnNode
+  points: string
+  polygon: Point2D[]
 }
 
 type FloorplanStairSegmentEntry = {
@@ -523,6 +592,20 @@ type FloorplanPalette = {
   openingFill: string
   openingStroke: string
   measurementStroke: string
+  roofFill: string
+  roofActiveFill: string
+  roofSelectedFill: string
+  roofStroke: string
+  roofActiveStroke: string
+  roofSelectedStroke: string
+  roofRidgeStroke: string
+  roofSelectedRidgeStroke: string
+  stairFill: string
+  stairSelectedFill: string
+  stairStroke: string
+  stairAccent: string
+  stairTread: string
+  stairSelectedTread: string
   endpointHandleFill: string
   endpointHandleStroke: string
   endpointHandleHoverStroke: string
@@ -600,6 +683,18 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max)
 }
 
+function roundPlanMeters(value: number) {
+  return Math.round(value * 100) / 100
+}
+
+function getElevatorResizeAxis(handle: ElevatorResizeHandle) {
+  return handle.startsWith('width') ? 'width' : 'depth'
+}
+
+function getElevatorResizeSign(handle: ElevatorResizeHandle) {
+  return handle.endsWith('positive') ? 1 : -1
+}
+
 function getSelectionModifierKeys(event?: { metaKey?: boolean; ctrlKey?: boolean }) {
   return {
     meta: Boolean(event?.metaKey),
@@ -615,12 +710,47 @@ function toWallPlanPoint(point: Point2D): WallPlanPoint {
   return [point.x, point.y]
 }
 
+function getFloorplanEdgeNormal(start: WallPlanPoint, end: WallPlanPoint): WallPlanPoint | null {
+  const dx = end[0] - start[0]
+  const dy = end[1] - start[1]
+  const length = Math.hypot(dx, dy)
+  if (length < 1e-6) {
+    return null
+  }
+
+  return [-dy / length, dx / length]
+}
+
+function moveFloorplanPolygonEdge(
+  polygon: WallPlanPoint[],
+  edgeIndex: number,
+  edgeNormal: WallPlanPoint,
+  initialPlanPoint: WallPlanPoint,
+  nextPlanPoint: WallPlanPoint,
+): WallPlanPoint[] {
+  if (polygon.length < 2) {
+    return polygon
+  }
+
+  const edgeStartIndex = edgeIndex
+  const edgeEndIndex = (edgeStartIndex + 1) % polygon.length
+  const deltaX = nextPlanPoint[0] - initialPlanPoint[0]
+  const deltaY = nextPlanPoint[1] - initialPlanPoint[1]
+  const normalDistance = deltaX * edgeNormal[0] + deltaY * edgeNormal[1]
+
+  return polygon.map((point, index) =>
+    index === edgeStartIndex || index === edgeEndIndex
+      ? [point[0] + edgeNormal[0] * normalDistance, point[1] + edgeNormal[1] * normalDistance]
+      : point,
+  )
+}
+
 function toSvgX(value: number): number {
-  return -value
+  return value
 }
 
 function toSvgY(value: number): number {
-  return -value
+  return value
 }
 
 function toSvgPoint(point: Point2D): SvgPoint {
@@ -758,6 +888,14 @@ function getGuideRotateCursor(isDarkMode: boolean) {
   return buildCursorUrl(svgMarkup, 12, 12, 'pointer')
 }
 
+function getGuideSvgRotation(rotationY: number) {
+  return normalizeAngle(-rotationY)
+}
+
+function getGuideSceneRotationFromSvgRotation(rotationSvg: number) {
+  return normalizeAngle(-rotationSvg)
+}
+
 function buildGuideTranslateDraft(
   interaction: GuideInteractionState,
   pointerSvg: SvgPoint,
@@ -771,7 +909,7 @@ function buildGuideTranslateDraft(
     guideId: interaction.guideId,
     position: toPlanPointFromSvgPoint(centerSvg),
     scale: interaction.scale,
-    rotation: normalizeAngle(-interaction.rotationSvg),
+    rotation: getGuideSceneRotationFromSvgRotation(interaction.rotationSvg),
   }
 }
 
@@ -820,6 +958,56 @@ function doesGuideMatchDraft(guide: GuideNode, draft: GuideTransformDraft, epsil
   )
 }
 
+function transformGuideReferencePoint(
+  point: WallPlanPoint,
+  guide: GuideNode,
+  draft: GuideTransformDraft,
+): WallPlanPoint {
+  const oldCenterSvg = getGuideCenterSvgPoint(guide)
+  const newCenterSvg: SvgPoint = {
+    x: toSvgX(draft.position[0]),
+    y: toSvgY(draft.position[1]),
+  }
+  const oldRotationSvg = getGuideSvgRotation(guide.rotation[1])
+  const newRotationSvg = getGuideSvgRotation(draft.rotation)
+  const oldScale = guide.scale > 0 ? guide.scale : 1
+  const newScale = draft.scale > 0 ? draft.scale : oldScale
+  const pointSvg = toSvgPlanPoint(point)
+  const localUnrotated = rotateVector(subtractSvgPoints(pointSvg, oldCenterSvg), -oldRotationSvg)
+  const localScaled: WallPlanPoint = [
+    (localUnrotated[0] / oldScale) * newScale,
+    (localUnrotated[1] / oldScale) * newScale,
+  ]
+  const nextSvg = addVectorToSvgPoint(newCenterSvg, rotateVector(localScaled, newRotationSvg))
+
+  return toPlanPointFromSvgPoint(nextSvg)
+}
+
+function transformGuideScaleReference(
+  guide: GuideNode,
+  draft: GuideTransformDraft,
+): GuideNode['scaleReference'] {
+  const reference = guide.scaleReference
+  if (!reference) {
+    return reference
+  }
+
+  const start = transformGuideReferencePoint(reference.start, guide, draft)
+  const end = transformGuideReferencePoint(reference.end, guide, draft)
+  const measuredLengthUnits = Math.hypot(end[0] - start[0], end[1] - start[1])
+
+  return {
+    ...reference,
+    start,
+    end,
+    measuredLengthUnits,
+    metersPerUnit:
+      measuredLengthUnits > 0
+        ? reference.realLengthMeters / measuredLengthUnits
+        : reference.metersPerUnit,
+  }
+}
+
 function buildGuideResizeDraft(
   interaction: GuideInteractionState,
   pointerSvg: SvgPoint,
@@ -847,7 +1035,7 @@ function buildGuideResizeDraft(
     guideId: interaction.guideId,
     position: toPlanPointFromSvgPoint(centerSvg),
     scale: width / FLOORPLAN_GUIDE_BASE_WIDTH,
-    rotation: normalizeAngle(-interaction.rotationSvg),
+    rotation: getGuideSceneRotationFromSvgRotation(interaction.rotationSvg),
   }
 }
 
@@ -863,7 +1051,7 @@ function buildGuideRotationDraft(
       guideId: interaction.guideId,
       position: toPlanPointFromSvgPoint(interaction.centerSvg),
       scale: interaction.scale,
-      rotation: normalizeAngle(-interaction.rotationSvg),
+      rotation: getGuideSceneRotationFromSvgRotation(interaction.rotationSvg),
     }
   }
 
@@ -880,7 +1068,7 @@ function buildGuideRotationDraft(
     guideId: interaction.guideId,
     position: toPlanPointFromSvgPoint(interaction.centerSvg),
     scale: interaction.scale,
-    rotation: normalizeAngle(-snappedRotationSvg),
+    rotation: getGuideSceneRotationFromSvgRotation(snappedRotationSvg),
   }
 }
 
@@ -1068,42 +1256,6 @@ function dotPlanVectors(a: Point2D, b: Point2D) {
 
 function crossPlanVectors(a: Point2D, b: Point2D) {
   return a.x * b.y - a.y * b.x
-}
-
-function getRaySegmentIntersection(
-  origin: Point2D,
-  direction: Point2D,
-  segmentStart: Point2D,
-  segmentEnd: Point2D,
-) {
-  const segmentVector = {
-    x: segmentEnd.x - segmentStart.x,
-    y: segmentEnd.y - segmentStart.y,
-  }
-  const denominator = crossPlanVectors(direction, segmentVector)
-
-  if (Math.abs(denominator) <= 1e-9) {
-    return null
-  }
-
-  const delta = {
-    x: segmentStart.x - origin.x,
-    y: segmentStart.y - origin.y,
-  }
-  const rayDistance = crossPlanVectors(delta, segmentVector) / denominator
-  const segmentT = crossPlanVectors(delta, direction) / denominator
-
-  if (rayDistance < 0 || segmentT < 0 || segmentT > 1) {
-    return null
-  }
-
-  return {
-    point: {
-      x: origin.x + direction.x * rayDistance,
-      y: origin.y + direction.y * rayDistance,
-    },
-    rayDistance,
-  }
 }
 
 function getViewportBounds(): ViewportBounds {
@@ -1352,10 +1504,52 @@ function getPolygonBounds(points: Point2D[]) {
   }
 }
 
+function rotateSvgPoint(point: SvgPoint, rotationDegrees: number): SvgPoint {
+  if (rotationDegrees === 0) {
+    return point
+  }
+
+  const radians = (rotationDegrees * Math.PI) / 180
+  const cos = Math.cos(radians)
+  const sin = Math.sin(radians)
+
+  return {
+    x: point.x * cos - point.y * sin,
+    y: point.x * sin + point.y * cos,
+  }
+}
+
+function projectSvgPointToSurface(
+  svgPoint: SvgPoint,
+  viewBox: { minX: number; minY: number; width: number; height: number },
+  surfaceSize: { width: number; height: number },
+): SvgPoint | null {
+  if (
+    !(surfaceSize.width > 0 && surfaceSize.height > 0 && viewBox.width > 0 && viewBox.height > 0)
+  ) {
+    return null
+  }
+
+  if (
+    svgPoint.x < viewBox.minX ||
+    svgPoint.x > viewBox.minX + viewBox.width ||
+    svgPoint.y < viewBox.minY ||
+    svgPoint.y > viewBox.minY + viewBox.height
+  ) {
+    return null
+  }
+
+  return {
+    x: ((svgPoint.x - viewBox.minX) / viewBox.width) * surfaceSize.width,
+    y: ((svgPoint.y - viewBox.minY) / viewBox.height) * surfaceSize.height,
+  }
+}
+
 function getFloorplanActionMenuPosition(
   points: Point2D[],
   viewBox: { minX: number; minY: number; width: number; height: number },
   surfaceSize: { width: number; height: number },
+  rotationDegrees = 0,
 ) {
   if (points.length === 0) {
     return null
@@ -1367,7 +1561,7 @@ function getFloorplanActionMenuPosition(
   let maxY = Number.NEGATIVE_INFINITY
 
   for (const point of points) {
-    const svgPoint = toSvgPoint(point)
+    const svgPoint = rotateSvgPoint(toSvgPoint(point), rotationDegrees)
     minX = Math.min(minX, svgPoint.x)
     maxX = Math.max(maxX, svgPoint.x)
     minY = Math.min(minY, svgPoint.y)
@@ -1430,6 +1624,101 @@ function getRotatedRectanglePolygon(
   })
 }
 
+function getColumnPlanFootprint(column: ColumnNode): Point2D[] {
+  const center = { x: column.position[0], y: column.position[2] }
+
+  if (
+    column.supportStyle === 'a-frame' ||
+    column.supportStyle === 'y-frame' ||
+    column.supportStyle === 'v-frame' ||
+    column.supportStyle === 'x-brace' ||
+    column.supportStyle === 'k-brace' ||
+    column.supportStyle === 'single-strut' ||
+    column.supportStyle === 'tripod' ||
+    column.supportStyle === 'trestle' ||
+    column.supportStyle === 'portal-frame' ||
+    column.supportStyle === 'box-frame'
+  ) {
+    const width = Math.max(
+      column.supportStyle === 'a-frame' ||
+        column.supportStyle === 'x-brace' ||
+        column.supportStyle === 'k-brace' ||
+        column.supportStyle === 'single-strut' ||
+        column.supportStyle === 'tripod' ||
+        column.supportStyle === 'trestle' ||
+        column.supportStyle === 'portal-frame' ||
+        column.supportStyle === 'box-frame'
+        ? (column.braceBottomSpread ?? 1.2)
+        : 0,
+      column.braceTopSpread ??
+        (column.supportStyle === 'y-frame' ||
+        column.supportStyle === 'v-frame' ||
+        column.supportStyle === 'x-brace' ||
+        column.supportStyle === 'k-brace' ||
+        column.supportStyle === 'single-strut' ||
+        column.supportStyle === 'tripod' ||
+        column.supportStyle === 'trestle' ||
+        column.supportStyle === 'portal-frame' ||
+        column.supportStyle === 'box-frame'
+          ? 1
+          : 0),
+      (column.braceWidth ?? column.width) * 2,
+    )
+    const depth = Math.max(
+      column.supportStyle === 'tripod' ||
+        column.supportStyle === 'trestle' ||
+        column.supportStyle === 'box-frame'
+        ? (column.braceTopSpread ?? 1)
+        : 0,
+      column.braceDepth ?? column.depth,
+      0.08,
+    )
+    return getRotatedRectanglePolygon(center, width, depth, column.rotation)
+  }
+
+  const shaftWidth =
+    column.crossSection === 'round' ||
+    column.crossSection === 'octagonal' ||
+    column.crossSection === 'sixteen-sided'
+      ? column.radius * 2
+      : column.width
+  const shaftDepth =
+    column.crossSection === 'round' ||
+    column.crossSection === 'octagonal' ||
+    column.crossSection === 'sixteen-sided'
+      ? column.radius * 2
+      : column.depth
+  const width = Math.max(
+    shaftWidth,
+    column.width * column.baseWidthScale,
+    column.width * column.capitalWidthScale,
+  )
+  const depth = Math.max(
+    shaftDepth,
+    column.depth * column.baseDepthScale,
+    column.depth * column.capitalDepthScale,
+  )
+
+  if (column.crossSection === 'square' || column.crossSection === 'rectangular') {
+    return getRotatedRectanglePolygon(center, width, depth, column.rotation)
+  }
+
+  const segmentCount =
+    column.crossSection === 'octagonal' ? 8 : column.crossSection === 'sixteen-sided' ? 16 : 32
+
+  return Array.from({ length: segmentCount }, (_, index) => {
+    const angle = (index / segmentCount) * Math.PI * 2
+    const localX = Math.cos(angle) * (width / 2)
+    const localY = Math.sin(angle) * (depth / 2)
+    const [offsetX, offsetY] = rotatePlanVector(localX, localY, column.rotation)
+
+    return {
+      x: center.x + offsetX,
+      y: center.y + offsetY,
+    }
+  })
+}
+
 function interpolatePlanPoint(start: Point2D, end: Point2D, t: number): Point2D {
   return {
     x: start.x + (end.x - start.x) * t,
@@ -1439,6 +1728,64 @@ function interpolatePlanPoint(start: Point2D, end: Point2D, t: number): Point2D 
 
 function getPlanPointDistance(start: Point2D, end: Point2D): number {
   return Math.hypot(end.x - start.x, end.y - start.y)
+}
+
+function getPointToSegmentDistanceSquared(point: Point2D, start: Point2D, end: Point2D): number {
+  const dx = end.x - start.x
+  const dy = end.y - start.y
+  const lengthSquared = dx * dx + dy * dy
+  if (lengthSquared <= Number.EPSILON) {
+    return (point.x - start.x) ** 2 + (point.y - start.y) ** 2
+  }
+
+  const t = clamp(((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared, 0, 1)
+  const projection = {
+    x: start.x + dx * t,
+    y: start.y + dy * t,
+  }
+
+  return (point.x - projection.x) ** 2 + (point.y - projection.y) ** 2
+}
+
+function getClosestPolygonEdgeIndex(point: Point2D, polygon: Point2D[]): number {
+  let closestIndex = 0
+  let closestDistanceSquared = Number.POSITIVE_INFINITY
+
+  for (let index = 0; index < polygon.length; index += 1) {
+    const start = polygon[index]
+    const end = polygon[(index + 1) % polygon.length]
+    if (!(start && end)) {
+      continue
+    }
+
+    const distanceSquared = getPointToSegmentDistanceSquared(point, start, end)
+    if (distanceSquared < closestDistanceSquared) {
+      closestDistanceSquared = distanceSquared
+      closestIndex = index
+    }
+  }
+
+  return closestIndex
+}
+
+function getClosestPolygonVertexIndex(point: Point2D, polygon: Point2D[]): number {
+  let closestIndex = 0
+  let closestDistanceSquared = Number.POSITIVE_INFINITY
+
+  for (let index = 0; index < polygon.length; index += 1) {
+    const vertex = polygon[index]
+    if (!vertex) {
+      continue
+    }
+
+    const distanceSquared = (point.x - vertex.x) ** 2 + (point.y - vertex.y) ** 2
+    if (distanceSquared < closestDistanceSquared) {
+      closestDistanceSquared = distanceSquared
+      closestIndex = index
+    }
+  }
+
+  return closestIndex
 }
 
 function movePlanPointTowards(start: Point2D, end: Point2D, distance: number): Point2D {
@@ -1461,11 +1808,29 @@ function getNormalizedFloorplanStairSweepAngle(stair: StairNode) {
   return baseSweepAngle
 }
 
+function getFloorplanSpiralLandingSweep(stair: StairNode, sweepAngle: number) {
+  if (
+    (stair.stairType ?? 'straight') !== 'spiral' ||
+    (stair.topLandingMode ?? 'none') !== 'integrated'
+  ) {
+    return 0
+  }
+
+  const innerRadius = Math.max(0.05, stair.innerRadius ?? 0.9)
+  const width = Math.max(stair.width ?? 1, 0.4)
+  const landingDepth = Math.max(0.3, stair.topLandingDepth ?? Math.max(width * 0.9, 0.8))
+
+  return (
+    Math.min(Math.PI * 0.75, landingDepth / Math.max(innerRadius + width / 2, 0.1)) *
+    Math.sign(sweepAngle || 1)
+  )
+}
+
 function getFloorplanCurvedStairHitPolygon(stair: StairNode): Point2D[] {
   const stairType = stair.stairType ?? 'straight'
   const sweepAngle = getNormalizedFloorplanStairSweepAngle(stair)
-  const startAngle = stair.rotation - sweepAngle / 2
-  const endAngle = startAngle + sweepAngle
+  const startAngle = -stair.rotation - sweepAngle / 2
+  const endAngle = startAngle + sweepAngle + getFloorplanSpiralLandingSweep(stair, sweepAngle)
   const center = {
     x: stair.position[0],
     y: stair.position[2],
@@ -1783,15 +2148,54 @@ function getFloorplanWall(wall: WallNode): WallNode {
   }
 }
 
-function formatMeasurement(value: number, unit: 'metric' | 'imperial') {
+function formatMeasurement(
+  value: number,
+  unit: 'metric' | 'imperial',
+  metersPerUnit: number | null = null,
+) {
+  const measuredValue = metersPerUnit && metersPerUnit > 0 ? value * metersPerUnit : value
   if (unit === 'imperial') {
-    const feet = value * 3.280_84
+    const feet = measuredValue * 3.280_84
     const wholeFeet = Math.floor(feet)
     const inches = Math.round((feet - wholeFeet) * 12)
     if (inches === 12) return `${wholeFeet + 1}'0"`
     return `${wholeFeet}'${inches}"`
   }
-  return `${Number.parseFloat(value.toFixed(2))}m`
+  return `${Number.parseFloat(measuredValue.toFixed(2))}m`
+}
+
+function formatNumber(value: number, fractionDigits = 2) {
+  return Number.parseFloat(value.toFixed(fractionDigits)).toString()
+}
+
+function convertReferenceLengthToMeters(value: number, unit: ReferenceScaleUnit) {
+  switch (unit) {
+    case 'centimeters':
+      return value / 100
+    case 'feet':
+      return value * 0.3048
+    case 'inches':
+      return value * 0.0254
+    default:
+      return value
+  }
+}
+
+function getReferenceScaleUnitLabel(unit: ReferenceScaleUnit) {
+  switch (unit) {
+    case 'centimeters':
+      return 'cm'
+    case 'feet':
+      return 'ft'
+    case 'inches':
+      return 'in'
+    default:
+      return 'm'
+  }
+}
+
+function formatReferenceScaleLabel(value: number, unit: ReferenceScaleUnit) {
+  return `${formatNumber(value)} ${getReferenceScaleUnitLabel(unit)}`
 }
 
 function getPolygonAreaAndCentroid(polygon: Point2D[]) {
@@ -1829,12 +2233,20 @@ function getSlabArea(polygon: Point2D[], holes: Point2D[][]) {
   return { area: Math.max(0, totalArea), centroid: outer.centroid }
 }
 
-function formatArea(areaSqM: number, unit: 'metric' | 'imperial') {
+function formatArea(
+  areaSqM: number,
+  unit: 'metric' | 'imperial',
+  metersPerUnit: number | null = null,
+) {
+  const scaledAreaSqM =
+    metersPerUnit && metersPerUnit > 0 ? areaSqM * metersPerUnit * metersPerUnit : areaSqM
+
   if (unit === 'imperial') {
-    const areaSqFt = areaSqM * 10.763_910_4
+    const areaSqFt = scaledAreaSqM * 10.763_910_4
     return (
       <>
-        {Math.round(areaSqFt).toLocaleString()} ft
+        {Math.round(areaSqFt).toLocaleString()}
+        <tspan dx="0.12em">ft</tspan>
         <tspan baselineShift="super" fontSize="0.75em">
           2
         </tspan>
@@ -1843,591 +2255,12 @@ function formatArea(areaSqM: number, unit: 'metric' | 'imperial') {
   }
   return (
     <>
-      {Number.parseFloat(areaSqM.toFixed(1))} m
+      {Number.parseFloat(scaledAreaSqM.toFixed(1))}
+      <tspan dx="0.12em">m</tspan>
       <tspan baselineShift="super" fontSize="0.75em">
         2
       </tspan>
     </>
-  )
-}
-
-function getWallMeasurementOverlay(
-  wall: WallNode,
-  centerX: number,
-  centerZ: number,
-  unit: 'metric' | 'imperial',
-): LinearMeasurementOverlay | null {
-  const dx = wall.end[0] - wall.start[0]
-  const dz = wall.end[1] - wall.start[1]
-  const length = getWallCurveLength(wall)
-
-  if (length < 0.1) {
-    return null
-  }
-
-  const nx = -dz / length
-  const nz = dx / length
-  const midX = (wall.start[0] + wall.end[0]) / 2
-  const midZ = (wall.start[1] + wall.end[1]) / 2
-  const cx = midX - centerX
-  const cz = midZ - centerZ
-  const dot = cx * nx + cz * nz
-  const outX = dot >= 0 ? nx : -nx
-  const outZ = dot >= 0 ? nz : -nz
-  const label = formatMeasurement(length, unit)
-  const dimensionLine = {
-    x1: toSvgX(wall.start[0] + outX * FLOORPLAN_MEASUREMENT_OFFSET),
-    y1: toSvgY(wall.start[1] + outZ * FLOORPLAN_MEASUREMENT_OFFSET),
-    x2: toSvgX(wall.end[0] + outX * FLOORPLAN_MEASUREMENT_OFFSET),
-    y2: toSvgY(wall.end[1] + outZ * FLOORPLAN_MEASUREMENT_OFFSET),
-  }
-
-  const extensionStart = {
-    x1: toSvgX(wall.start[0]),
-    y1: toSvgY(wall.start[1]),
-    x2: toSvgX(
-      wall.start[0] +
-        outX * (FLOORPLAN_MEASUREMENT_OFFSET + FLOORPLAN_MEASUREMENT_EXTENSION_OVERSHOOT),
-    ),
-    y2: toSvgY(
-      wall.start[1] +
-        outZ * (FLOORPLAN_MEASUREMENT_OFFSET + FLOORPLAN_MEASUREMENT_EXTENSION_OVERSHOOT),
-    ),
-  }
-
-  const extensionEnd = {
-    x1: toSvgX(wall.end[0]),
-    y1: toSvgY(wall.end[1]),
-    x2: toSvgX(
-      wall.end[0] +
-        outX * (FLOORPLAN_MEASUREMENT_OFFSET + FLOORPLAN_MEASUREMENT_EXTENSION_OVERSHOOT),
-    ),
-    y2: toSvgY(
-      wall.end[1] +
-        outZ * (FLOORPLAN_MEASUREMENT_OFFSET + FLOORPLAN_MEASUREMENT_EXTENSION_OVERSHOOT),
-    ),
-  }
-
-  const svgDx = dimensionLine.x2 - dimensionLine.x1
-  const svgDy = dimensionLine.y2 - dimensionLine.y1
-  const svgLength = Math.hypot(svgDx, svgDy)
-  let labelAngleDeg = (Math.atan2(svgDy, svgDx) * 180) / Math.PI
-
-  if (labelAngleDeg > 90) {
-    labelAngleDeg -= 180
-  } else if (labelAngleDeg <= -90) {
-    labelAngleDeg += 180
-  }
-
-  if (svgLength < 1e-6) {
-    return null
-  }
-
-  const dirSvgX = svgDx / svgLength
-  const dirSvgY = svgDy / svgLength
-  const labelGapHalf = Math.min(
-    FLOORPLAN_MEASUREMENT_LABEL_GAP / 2,
-    Math.max(0, svgLength / 2 - FLOORPLAN_MEASUREMENT_LABEL_LINE_PADDING),
-  )
-  const labelX = (dimensionLine.x1 + dimensionLine.x2) / 2
-  const labelY = (dimensionLine.y1 + dimensionLine.y2) / 2
-  const dimensionLineStart = {
-    x1: dimensionLine.x1,
-    y1: dimensionLine.y1,
-    x2: labelX - dirSvgX * labelGapHalf,
-    y2: labelY - dirSvgY * labelGapHalf,
-  }
-  const dimensionLineEnd = {
-    x1: labelX + dirSvgX * labelGapHalf,
-    y1: labelY + dirSvgY * labelGapHalf,
-    x2: dimensionLine.x2,
-    y2: dimensionLine.y2,
-  }
-
-  return {
-    id: `${wall.id}:centerline`,
-    dimensionLineEnd,
-    dimensionLineStart,
-    extensionStart,
-    extensionEnd,
-    label,
-    labelX,
-    labelY,
-    labelAngleDeg,
-  }
-}
-
-function getLinearMeasurementOverlay(
-  id: string,
-  start: Point2D,
-  end: Point2D,
-  label: string,
-  options?: {
-    extensionOvershoot?: number
-    offsetDistance?: number
-    offsetVector?: Point2D
-  },
-): LinearMeasurementOverlay | null {
-  const extensionOvershoot =
-    options?.extensionOvershoot ?? FLOORPLAN_MEASUREMENT_EXTENSION_OVERSHOOT
-  const offsetDistance = options?.offsetDistance ?? 0
-  const offsetVector = options?.offsetVector
-  const offsetStart =
-    offsetVector && offsetDistance !== 0
-      ? {
-          x: start.x + offsetVector.x * offsetDistance,
-          y: start.y + offsetVector.y * offsetDistance,
-        }
-      : start
-  const offsetEnd =
-    offsetVector && offsetDistance !== 0
-      ? {
-          x: end.x + offsetVector.x * offsetDistance,
-          y: end.y + offsetVector.y * offsetDistance,
-        }
-      : end
-  const dimensionLine = {
-    x1: toSvgX(offsetStart.x),
-    y1: toSvgY(offsetStart.y),
-    x2: toSvgX(offsetEnd.x),
-    y2: toSvgY(offsetEnd.y),
-  }
-
-  const svgDx = dimensionLine.x2 - dimensionLine.x1
-  const svgDy = dimensionLine.y2 - dimensionLine.y1
-  const svgLength = Math.hypot(svgDx, svgDy)
-  let labelAngleDeg = (Math.atan2(svgDy, svgDx) * 180) / Math.PI
-
-  if (labelAngleDeg > 90) {
-    labelAngleDeg -= 180
-  } else if (labelAngleDeg <= -90) {
-    labelAngleDeg += 180
-  }
-
-  if (svgLength < 1e-6) {
-    return null
-  }
-
-  const dirSvgX = svgDx / svgLength
-  const dirSvgY = svgDy / svgLength
-  const labelGapHalf = Math.min(
-    FLOORPLAN_MEASUREMENT_LABEL_GAP / 2,
-    Math.max(0, svgLength / 2 - FLOORPLAN_MEASUREMENT_LABEL_LINE_PADDING),
-  )
-  const labelX = (dimensionLine.x1 + dimensionLine.x2) / 2
-  const labelY = (dimensionLine.y1 + dimensionLine.y2) / 2
-
-  return {
-    id,
-    dimensionLineStart: {
-      x1: dimensionLine.x1,
-      y1: dimensionLine.y1,
-      x2: labelX - dirSvgX * labelGapHalf,
-      y2: labelY - dirSvgY * labelGapHalf,
-    },
-    dimensionLineEnd: {
-      x1: labelX + dirSvgX * labelGapHalf,
-      y1: labelY + dirSvgY * labelGapHalf,
-      x2: dimensionLine.x2,
-      y2: dimensionLine.y2,
-    },
-    extensionStart: {
-      x1: toSvgX(start.x),
-      y1: toSvgY(start.y),
-      x2: toSvgX(
-        offsetVector ? start.x + offsetVector.x * (offsetDistance + extensionOvershoot) : start.x,
-      ),
-      y2: toSvgY(
-        offsetVector ? start.y + offsetVector.y * (offsetDistance + extensionOvershoot) : start.y,
-      ),
-    },
-    extensionEnd: {
-      x1: toSvgX(end.x),
-      y1: toSvgY(end.y),
-      x2: toSvgX(
-        offsetVector ? end.x + offsetVector.x * (offsetDistance + extensionOvershoot) : end.x,
-      ),
-      y2: toSvgY(
-        offsetVector ? end.y + offsetVector.y * (offsetDistance + extensionOvershoot) : end.y,
-      ),
-    },
-    label,
-    labelX,
-    labelY,
-    labelAngleDeg,
-    isSelected: true,
-  }
-}
-
-type WallFaceLine = {
-  start: Point2D
-  end: Point2D
-}
-
-type WallMeasurementFaceContext = {
-  outerFace: WallFaceLine
-  innerFace: WallFaceLine
-  outwardNormal: Point2D
-  inwardNormal: Point2D
-}
-
-function getWallFaceLines(
-  polygon: Point2D[],
-  wall: WallNode,
-): { left: WallFaceLine; right: WallFaceLine } | null {
-  if (polygon.length < 4 || isCurvedWall(wall)) {
-    return null
-  }
-
-  const startRight = polygon[0]
-  const endRight = polygon[1]
-  const hasEndCenterPoint = pointMatchesWallPlanPoint(polygon[2], wall.end)
-  const endLeft = polygon[hasEndCenterPoint ? 3 : 2]
-  const lastPoint = polygon[polygon.length - 1]
-  const hasStartCenterPoint = pointMatchesWallPlanPoint(lastPoint, wall.start)
-  const startLeft = polygon[hasStartCenterPoint ? polygon.length - 2 : polygon.length - 1]
-
-  if (!(startRight && endRight && endLeft && startLeft)) {
-    return null
-  }
-
-  return {
-    left: {
-      start: startLeft,
-      end: endLeft,
-    },
-    right: {
-      start: startRight,
-      end: endRight,
-    },
-  }
-}
-
-function getLineMidpoint(line: WallFaceLine): Point2D {
-  return {
-    x: (line.start.x + line.end.x) / 2,
-    y: (line.start.y + line.end.y) / 2,
-  }
-}
-
-function getWallMeasurementFaceContext(
-  selectedWallEntry: WallPolygonEntry,
-  wallPolygons: WallPolygonEntry[],
-): WallMeasurementFaceContext | null {
-  let minX = Number.POSITIVE_INFINITY
-  let maxX = Number.NEGATIVE_INFINITY
-  let minY = Number.POSITIVE_INFINITY
-  let maxY = Number.NEGATIVE_INFINITY
-
-  for (const { wall } of wallPolygons) {
-    minX = Math.min(minX, wall.start[0], wall.end[0])
-    maxX = Math.max(maxX, wall.start[0], wall.end[0])
-    minY = Math.min(minY, wall.start[1], wall.end[1])
-    maxY = Math.max(maxY, wall.start[1], wall.end[1])
-  }
-
-  const centerX = minX === Number.POSITIVE_INFINITY ? 0 : (minX + maxX) / 2
-  const centerY = minY === Number.POSITIVE_INFINITY ? 0 : (minY + maxY) / 2
-  const { wall, polygon } = selectedWallEntry
-  const faceLines = getWallFaceLines(polygon, wall)
-
-  if (!faceLines) {
-    return null
-  }
-
-  const dx = wall.end[0] - wall.start[0]
-  const dy = wall.end[1] - wall.start[1]
-  const length = Math.hypot(dx, dy)
-
-  if (length < 1e-6) {
-    return null
-  }
-
-  const wallMidpoint = {
-    x: (wall.start[0] + wall.end[0]) / 2,
-    y: (wall.start[1] + wall.end[1]) / 2,
-  }
-  const normal = { x: -dy / length, y: dx / length }
-  const fromCenter = {
-    x: wallMidpoint.x - centerX,
-    y: wallMidpoint.y - centerY,
-  }
-  const outwardNormal =
-    fromCenter.x * normal.x + fromCenter.y * normal.y >= 0 ? normal : { x: -normal.x, y: -normal.y }
-  const rightMidpoint = getLineMidpoint(faceLines.right)
-  const leftMidpoint = getLineMidpoint(faceLines.left)
-  const rightScore =
-    (rightMidpoint.x - wallMidpoint.x) * outwardNormal.x +
-    (rightMidpoint.y - wallMidpoint.y) * outwardNormal.y
-  const leftScore =
-    (leftMidpoint.x - wallMidpoint.x) * outwardNormal.x +
-    (leftMidpoint.y - wallMidpoint.y) * outwardNormal.y
-  const outerFace = rightScore >= leftScore ? faceLines.right : faceLines.left
-  const innerFace = outerFace === faceLines.right ? faceLines.left : faceLines.right
-
-  return {
-    outerFace,
-    innerFace,
-    outwardNormal,
-    inwardNormal: { x: -outwardNormal.x, y: -outwardNormal.y },
-  }
-}
-
-function getAdjacentOpeningBounds(
-  current: {
-    id: OpeningNode['id']
-    wallId: WallNode['id']
-    startDistance: number
-    endDistance: number
-  },
-  openings: OpeningPolygonEntry[],
-) {
-  let leftBoundary: number | null = null
-  let rightBoundary: number | null = null
-
-  for (const { opening } of openings) {
-    if (opening.parentId !== current.wallId || opening.id === current.id) {
-      continue
-    }
-
-    const startDistance = opening.position[0] - opening.width / 2
-    const endDistance = opening.position[0] + opening.width / 2
-
-    if (
-      endDistance <= current.startDistance &&
-      (leftBoundary === null || endDistance > leftBoundary)
-    ) {
-      leftBoundary = endDistance
-    }
-
-    if (
-      startDistance >= current.endDistance &&
-      (rightBoundary === null || startDistance < rightBoundary)
-    ) {
-      rightBoundary = startDistance
-    }
-  }
-
-  return {
-    leftBoundary,
-    rightBoundary,
-  }
-}
-
-function getSelectedWallMeasurementOverlays(
-  selectedWallEntry: WallPolygonEntry,
-  wallPolygons: WallPolygonEntry[],
-  unit: 'metric' | 'imperial',
-): LinearMeasurementOverlay[] {
-  const { wall } = selectedWallEntry
-
-  if (isCurvedWall(wall)) {
-    let minX = Number.POSITIVE_INFINITY
-    let maxX = Number.NEGATIVE_INFINITY
-    let minY = Number.POSITIVE_INFINITY
-    let maxY = Number.NEGATIVE_INFINITY
-
-    for (const { wall: candidateWall } of wallPolygons) {
-      minX = Math.min(minX, candidateWall.start[0], candidateWall.end[0])
-      maxX = Math.max(maxX, candidateWall.start[0], candidateWall.end[0])
-      minY = Math.min(minY, candidateWall.start[1], candidateWall.end[1])
-      maxY = Math.max(maxY, candidateWall.start[1], candidateWall.end[1])
-    }
-
-    const centerX = minX === Number.POSITIVE_INFINITY ? 0 : (minX + maxX) / 2
-    const centerY = minY === Number.POSITIVE_INFINITY ? 0 : (minY + maxY) / 2
-    const overlay = getWallMeasurementOverlay(wall, centerX, centerY, unit)
-    return overlay ? [overlay] : []
-  }
-
-  const faceContext = getWallMeasurementFaceContext(selectedWallEntry, wallPolygons)
-  if (!faceContext) {
-    let minX = Number.POSITIVE_INFINITY
-    let maxX = Number.NEGATIVE_INFINITY
-    let minY = Number.POSITIVE_INFINITY
-    let maxY = Number.NEGATIVE_INFINITY
-
-    for (const { wall: candidateWall } of wallPolygons) {
-      minX = Math.min(minX, candidateWall.start[0], candidateWall.end[0])
-      maxX = Math.max(maxX, candidateWall.start[0], candidateWall.end[0])
-      minY = Math.min(minY, candidateWall.start[1], candidateWall.end[1])
-      maxY = Math.max(maxY, candidateWall.start[1], candidateWall.end[1])
-    }
-
-    const centerX = minX === Number.POSITIVE_INFINITY ? 0 : (minX + maxX) / 2
-    const centerY = minY === Number.POSITIVE_INFINITY ? 0 : (minY + maxY) / 2
-    const overlay = getWallMeasurementOverlay(wall, centerX, centerY, unit)
-    return overlay ? [overlay] : []
-  }
-
-  const { outerFace, innerFace, outwardNormal, inwardNormal } = faceContext
-  const outerLength = Math.hypot(
-    outerFace.end.x - outerFace.start.x,
-    outerFace.end.y - outerFace.start.y,
-  )
-  const innerLength = Math.hypot(
-    innerFace.end.x - innerFace.start.x,
-    innerFace.end.y - innerFace.start.y,
-  )
-  const overlays: LinearMeasurementOverlay[] = []
-
-  if (outerLength >= 0.1) {
-    const overlay = getLinearMeasurementOverlay(
-      `${wall.id}:outer-face`,
-      outerFace.start,
-      outerFace.end,
-      formatMeasurement(outerLength, unit),
-      {
-        offsetDistance: FLOORPLAN_WALL_OUTER_MEASUREMENT_OFFSET,
-        offsetVector: outwardNormal,
-      },
-    )
-
-    if (overlay) {
-      overlays.push({
-        ...overlay,
-        extensionStroke: FLOORPLAN_WALL_OUTER_MEASUREMENT_EXTENSION,
-        labelFill: FLOORPLAN_WALL_OUTER_MEASUREMENT_TEXT,
-        stroke: FLOORPLAN_WALL_OUTER_MEASUREMENT_STROKE,
-      })
-    }
-  }
-
-  if (innerLength >= 0.1) {
-    const overlay = getLinearMeasurementOverlay(
-      `${wall.id}:inner-face`,
-      innerFace.start,
-      innerFace.end,
-      formatMeasurement(innerLength, unit),
-      {
-        offsetDistance: FLOORPLAN_WALL_INNER_MEASUREMENT_OFFSET,
-        offsetVector: inwardNormal,
-      },
-    )
-
-    if (overlay) {
-      overlays.push({
-        ...overlay,
-        extensionStroke: FLOORPLAN_WALL_INNER_MEASUREMENT_EXTENSION,
-        labelFill: FLOORPLAN_WALL_INNER_MEASUREMENT_TEXT,
-        stroke: FLOORPLAN_WALL_INNER_MEASUREMENT_STROKE,
-      })
-    }
-  }
-
-  return overlays
-}
-
-function getItemDimensionMeasurementOverlays(
-  itemEntry: FloorplanItemEntry,
-  unit: 'metric' | 'imperial',
-): LinearMeasurementOverlay[] {
-  const itemMetadata =
-    typeof itemEntry.item.metadata === 'object' &&
-    itemEntry.item.metadata !== null &&
-    !Array.isArray(itemEntry.item.metadata)
-      ? (itemEntry.item.metadata as Record<string, unknown>)
-      : null
-
-  if (itemMetadata?.isTransient !== true) {
-    return []
-  }
-
-  const polygon = itemEntry.polygon
-  if (polygon.length < 4) {
-    return []
-  }
-
-  const centroid = polygonCentroid(polygon)
-  const configuredWidth = formatMeasurement(
-    itemEntry.item.scale[0] * itemEntry.item.asset.dimensions[0],
-    unit,
-  )
-  const configuredDepth = formatMeasurement(
-    itemEntry.item.scale[2] * itemEntry.item.asset.dimensions[2],
-    unit,
-  )
-  const buildSideOverlay = (id: string, start: Point2D, end: Point2D) => {
-    const edgeVector = {
-      x: end.x - start.x,
-      y: end.y - start.y,
-    }
-    const tangent = normalizePlanVector(edgeVector)
-    if (!tangent) {
-      return null
-    }
-
-    let outwardNormal: Point2D = {
-      x: -tangent.y,
-      y: tangent.x,
-    }
-    const midpoint = {
-      x: (start.x + end.x) / 2,
-      y: (start.y + end.y) / 2,
-    }
-    const centroidVector = {
-      x: midpoint.x - centroid.x,
-      y: midpoint.y - centroid.y,
-    }
-
-    if (dotPlanVectors(outwardNormal, centroidVector) < 0) {
-      outwardNormal = {
-        x: -outwardNormal.x,
-        y: -outwardNormal.y,
-      }
-    }
-
-    const overlay = getLinearMeasurementOverlay(
-      id,
-      start,
-      end,
-      id.includes(':width') ? configuredWidth : configuredDepth,
-      {
-        extensionOvershoot: 0,
-        offsetDistance: FLOORPLAN_ITEM_DIMENSION_OFFSET,
-        offsetVector: outwardNormal,
-      },
-    )
-
-    return overlay
-      ? {
-          dashedExtensions: false,
-          ...overlay,
-          isSelected: true,
-          showTicks: false,
-        }
-      : null
-  }
-
-  const widthCandidates = [
-    polygon[0] && polygon[1]
-      ? buildSideOverlay(`${itemEntry.item.id}:width-a`, polygon[0], polygon[1])
-      : null,
-    polygon[2] && polygon[3]
-      ? buildSideOverlay(`${itemEntry.item.id}:width-b`, polygon[3], polygon[2])
-      : null,
-  ].filter((overlay): overlay is LinearMeasurementOverlay => overlay !== null)
-
-  const depthCandidates = [
-    polygon[1] && polygon[2]
-      ? buildSideOverlay(`${itemEntry.item.id}:depth-a`, polygon[1], polygon[2])
-      : null,
-    polygon[0] && polygon[3]
-      ? buildSideOverlay(`${itemEntry.item.id}:depth-b`, polygon[0], polygon[3])
-      : null,
-  ].filter((overlay): overlay is LinearMeasurementOverlay => overlay !== null)
-
-  const widthOverlay =
-    widthCandidates.length > 0
-      ? widthCandidates.reduce((best, current) => (current.labelY > best.labelY ? current : best))
-      : null
-  const depthOverlay =
-    depthCandidates.length > 0
-      ? depthCandidates.reduce((best, current) => (current.labelX < best.labelX ? current : best))
-      : null
-
-  return [widthOverlay, depthOverlay].filter(
-    (overlay): overlay is LinearMeasurementOverlay => overlay !== null,
   )
 }
 
@@ -2496,6 +2329,21 @@ function getOpeningCenterLine(polygon: Point2D[]) {
       y: (p2!.y + p3!.y) / 2,
     },
   }
+}
+
+function isOpeningPlanFlipped(rotation: [number, number, number]) {
+  const normalized =
+    ((((rotation[1] % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) + 1e-6) % (Math.PI * 2)
+
+  return normalized > Math.PI / 2 && normalized < (Math.PI * 3) / 2
+}
+
+function getFlippedHingesSide(hingesSide: DoorNode['hingesSide']) {
+  return hingesSide === 'left' ? 'right' : 'left'
+}
+
+function getFlippedSwingDirection(swingDirection: DoorNode['swingDirection']) {
+  return swingDirection === 'inward' ? 'outward' : 'inward'
 }
 
 function normalizeGridCoordinate(value: number): number {
@@ -2577,6 +2425,37 @@ function buildGridPath(
   }
 
   return commands.join(' ')
+}
+
+function getRotatedViewBoxBounds(
+  viewBox: { minX: number; minY: number; width: number; height: number },
+  rotationDegrees: number,
+) {
+  const radians = (-rotationDegrees * Math.PI) / 180
+  const cos = Math.cos(radians)
+  const sin = Math.sin(radians)
+  const corners = [
+    { x: viewBox.minX, y: viewBox.minY },
+    { x: viewBox.minX + viewBox.width, y: viewBox.minY },
+    { x: viewBox.minX + viewBox.width, y: viewBox.minY + viewBox.height },
+    { x: viewBox.minX, y: viewBox.minY + viewBox.height },
+  ]
+
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+
+  for (const corner of corners) {
+    const x = corner.x * cos - corner.y * sin
+    const y = corner.x * sin + corner.y * cos
+    minX = Math.min(minX, x)
+    maxX = Math.max(maxX, x)
+    minY = Math.min(minY, y)
+    maxY = Math.max(maxY, y)
+  }
+
+  return { minX, maxX, minY, maxY }
 }
 
 function findClosestWallPoint(
@@ -2707,64 +2586,6 @@ function useGuideImageDimensions(url: string | null) {
   return dimensions
 }
 
-function BackgroundGuideOverlayElement({
-  guide,
-  onSelect,
-}: {
-  guide: GuideNode
-  onSelect: (guideId: GuideNode['id']) => void
-}) {
-  const resolvedUrl = useResolvedAssetUrl(guide.url)
-  const dimensions = useGuideImageDimensions(resolvedUrl)
-
-  if (!(guide.opacity > 0 && guide.scale > 0 && resolvedUrl && dimensions)) {
-    return null
-  }
-
-  const aspectRatio = dimensions.width / dimensions.height
-  // Scale to viewport: use guide.scale as multiplier of viewport (e.g., 0.5 = 50% of viewport width)
-  const viewportWidthPercent = guide.scale * 10 // Scale with no upper limit
-  const screenWidth = window.innerWidth * (viewportWidthPercent / 100)
-  const screenHeight = screenWidth / aspectRatio
-  const rotationDeg = (-guide.rotation[1] * 180) / Math.PI
-
-  // Position as pixel offset from center (use X and Z position values as pixel offsets)
-  const offsetX = guide.position[0]
-  const offsetY = guide.position[2]
-
-  // Fixed screen position - always centered, never moves/zooms with viewport, but with pixel offset
-  return (
-    <div
-      onClick={(e) => {
-        e.stopPropagation()
-        onSelect(guide.id)
-      }}
-      style={{
-        position: 'absolute',
-        left: `calc(50% + ${offsetX}px)`,
-        top: `calc(50% + ${offsetY}px)`,
-        width: `${screenWidth}px`,
-        height: `${screenHeight}px`,
-        transform: `translate(-50%, -50%) rotate(${rotationDeg}deg)`,
-        opacity: clamp(guide.opacity / 100, 0, 1),
-        cursor: 'pointer',
-      }}
-    >
-      <img
-        src={resolvedUrl}
-        alt=""
-        style={{
-          width: '100%',
-          height: '100%',
-          objectFit: 'cover',
-          display: 'block',
-          pointerEvents: 'none',
-        }}
-      />
-    </div>
-  )
-}
-
 function FloorplanGuideImage({
   guide,
   isInteractive,
@@ -2792,7 +2613,7 @@ function FloorplanGuideImage({
   const planHeight = getGuideHeight(planWidth, aspectRatio)
   const centerX = toSvgX(guide.position[0])
   const centerY = toSvgY(guide.position[2])
-  const rotationDeg = (-guide.rotation[1] * 180) / Math.PI
+  const rotationDeg = (getGuideSvgRotation(guide.rotation[1]) * 180) / Math.PI
 
   return (
     <g
@@ -2963,20 +2784,20 @@ const FloorplanGridLayer = memo(function FloorplanGridLayer({
       <path
         d={minorGridPath}
         fill="none"
-        opacity={palette.minorGridOpacity}
+        opacity={palette.majorGridOpacity}
         shapeRendering="crispEdges"
-        stroke={palette.minorGrid}
-        strokeWidth="0.02"
+        stroke={palette.majorGrid}
+        strokeWidth={FLOORPLAN_MAJOR_GRID_STROKE_WIDTH}
         vectorEffect="non-scaling-stroke"
       />
 
       <path
         d={majorGridPath}
         fill="none"
-        opacity={palette.majorGridOpacity}
+        opacity={palette.minorGridOpacity}
         shapeRendering="crispEdges"
-        stroke={palette.majorGrid}
-        strokeWidth="0.04"
+        stroke={palette.minorGrid}
+        strokeWidth={FLOORPLAN_MINOR_GRID_STROKE_WIDTH}
         vectorEffect="non-scaling-stroke"
       />
     </>
@@ -2984,6 +2805,7 @@ const FloorplanGridLayer = memo(function FloorplanGridLayer({
 })
 
 const FloorplanGuideLayer = memo(function FloorplanGuideLayer({
+  guideUi,
   guides,
   isInteractive,
   selectedGuideId,
@@ -2992,6 +2814,7 @@ const FloorplanGuideLayer = memo(function FloorplanGuideLayer({
   onGuideSelect,
   onGuideTranslateStart,
 }: {
+  guideUi: Record<string, GuideUiState>
   guides: GuideNode[]
   isInteractive: boolean
   selectedGuideId: GuideNode['id'] | null
@@ -3020,7 +2843,7 @@ const FloorplanGuideLayer = memo(function FloorplanGuideLayer({
             activeGuideInteractionGuideId === guide.id ? activeGuideInteractionMode : null
           }
           guide={guide}
-          isInteractive={isInteractive}
+          isInteractive={isInteractive && guideUi[guide.id]?.locked !== true}
           isSelected={selectedGuideId === guide.id}
           key={guide.id}
           onGuideSelect={onGuideSelect}
@@ -3030,6 +2853,146 @@ const FloorplanGuideLayer = memo(function FloorplanGuideLayer({
     </>
   )
 })
+
+function FloorplanReferenceScaleLine({
+  end,
+  isDraft = false,
+  label,
+  palette,
+  start,
+  unitsPerPixel,
+}: {
+  end: WallPlanPoint
+  isDraft?: boolean
+  label: string
+  palette: FloorplanPalette
+  start: WallPlanPoint
+  unitsPerPixel: number
+}) {
+  const x1 = toSvgX(start[0])
+  const y1 = toSvgY(start[1])
+  const x2 = toSvgX(end[0])
+  const y2 = toSvgY(end[1])
+  const labelX = (x1 + x2) / 2
+  const labelY = (y1 + y2) / 2
+  const markerRadius = Math.max(unitsPerPixel * 5, 0.04)
+  const labelPaddingX = Math.max(unitsPerPixel * 8, 0.08)
+  const labelWidth = Math.max(
+    label.length * unitsPerPixel * 7.2 + labelPaddingX * 2,
+    unitsPerPixel * 54,
+  )
+
+  return (
+    <g className={isDraft ? 'reference-scale-draft' : 'reference-scale'} pointerEvents="none">
+      <line
+        stroke={palette.cursor}
+        strokeDasharray="8 6"
+        strokeLinecap="round"
+        strokeOpacity={isDraft ? 0.95 : 0.9}
+        strokeWidth={2.25}
+        vectorEffect="non-scaling-stroke"
+        x1={x1}
+        x2={x2}
+        y1={y1}
+        y2={y2}
+      />
+      <circle
+        cx={x1}
+        cy={y1}
+        fill={palette.surface}
+        r={markerRadius}
+        stroke={palette.cursor}
+        strokeWidth={1.75}
+        vectorEffect="non-scaling-stroke"
+      />
+      <circle
+        cx={x2}
+        cy={y2}
+        fill={palette.surface}
+        r={markerRadius}
+        stroke={palette.cursor}
+        strokeWidth={1.75}
+        vectorEffect="non-scaling-stroke"
+      />
+      <g transform={`translate(${labelX} ${labelY - unitsPerPixel * 14})`}>
+        <rect
+          fill={palette.surface}
+          height={unitsPerPixel * 20}
+          opacity={0.94}
+          rx={unitsPerPixel * 4}
+          stroke={palette.cursor}
+          strokeOpacity={0.55}
+          strokeWidth={1}
+          vectorEffect="non-scaling-stroke"
+          width={labelWidth}
+          x={-labelWidth / 2}
+          y={-unitsPerPixel * 10}
+        />
+        <text
+          dominantBaseline="middle"
+          fill={palette.measurementStroke}
+          fontSize={Math.max(unitsPerPixel * 11, 0.08)}
+          fontWeight={700}
+          pointerEvents="none"
+          textAnchor="middle"
+        >
+          {label}
+        </text>
+      </g>
+    </g>
+  )
+}
+
+function FloorplanReferenceScaleLayer({
+  draft,
+  guideUi,
+  guides,
+  palette,
+  unit,
+  unitsPerPixel,
+}: {
+  draft: ReferenceScaleDraft | null
+  guideUi: Record<string, GuideUiState>
+  guides: GuideNode[]
+  palette: FloorplanPalette
+  unit: 'metric' | 'imperial'
+  unitsPerPixel: number
+}) {
+  const visibleReferences = guides
+    .filter((guide) => guideUi[guide.id]?.scaleReferenceVisible !== false)
+    .map((guide) => guide.scaleReference)
+    .filter((reference): reference is NonNullable<GuideNode['scaleReference']> =>
+      Boolean(reference),
+    )
+
+  return (
+    <>
+      {visibleReferences.map((reference, index) => (
+        <FloorplanReferenceScaleLine
+          end={reference.end}
+          key={`${reference.label}-${index}-${reference.start.join(',')}-${reference.end.join(',')}`}
+          label={reference.label}
+          palette={palette}
+          start={reference.start}
+          unitsPerPixel={unitsPerPixel}
+        />
+      ))}
+      {draft?.start && draft.cursor && (
+        <FloorplanReferenceScaleLine
+          end={draft.cursor}
+          isDraft
+          label={`Ref ${formatMeasurement(
+            Math.hypot(draft.cursor[0] - draft.start[0], draft.cursor[1] - draft.start[1]),
+            unit,
+          )}`}
+          palette={palette}
+          start={draft.start}
+          unitsPerPixel={unitsPerPixel}
+        />
+      )}
+    </>
+  )
+}
 
 function FloorplanGuideSelectionOverlay({
   guide,
@@ -3063,7 +3026,7 @@ function FloorplanGuideSelectionOverlay({
   const planHeight = getGuideHeight(planWidth, aspectRatio)
   const centerX = toSvgX(guide.position[0])
   const centerY = toSvgY(guide.position[2])
-  const rotationDeg = (-guide.rotation[1] * 180) / Math.PI
+  const rotationDeg = (getGuideSvgRotation(guide.rotation[1]) * 180) / Math.PI
   const selectionStroke = isDarkMode ? '#ffffff' : '#09090b'
   const handleFill = isDarkMode ? '#ffffff' : '#09090b'
   const handleStroke = isDarkMode ? '#0a0e1b' : '#ffffff'
@@ -3121,7 +3084,7 @@ function FloorplanGuideSelectionOverlay({
                   style={{
                     cursor: rotationModifierPressed
                       ? getGuideRotateCursor(isDarkMode)
-                      : getGuideResizeCursor(corner, -guide.rotation[1]),
+                      : getGuideResizeCursor(corner, getGuideSvgRotation(guide.rotation[1])),
                   }}
                   vectorEffect="non-scaling-stroke"
                 />
@@ -3202,1272 +3165,105 @@ function FloorplanGuideHandleHint({
   )
 }
 
-const FloorplanGeometryLayer = memo(function FloorplanGeometryLayer({
-  canFocusGeometry,
-  canSelectGeometry,
-  canSelectSlabs,
-  canSelectCeilings,
-  ceilingPolygons,
-  highlightedIdSet,
-  hoveredCeilingId,
-  hoveredSlabId,
-  hoveredOpeningId,
-  hoveredWallId,
-  isDeleteMode,
-  onCeilingDoubleClick,
-  onCeilingHoverChange,
-  onCeilingSelect,
-  onSlabDoubleClick,
-  onSlabHoverChange,
-  onSlabSelect,
-  onOpeningDoubleClick,
-  onOpeningHoverChange,
-  onOpeningPointerDown,
-  onOpeningSelect,
-  onWallClick,
-  onWallDoubleClick,
-  onWallHoverChange,
-  openingsPolygons,
-  palette,
-  selectedIdSet,
-  slabPolygons,
-  wallPolygons,
-  wallSelectionHatchId,
-  unit,
+const FloorplanReferenceFloorLayer = memo(function FloorplanReferenceFloorLayer({
+  data,
+  opacity,
 }: {
-  canFocusGeometry: boolean
-  canSelectSlabs: boolean
-  canSelectCeilings: boolean
-  canSelectGeometry: boolean
-  ceilingPolygons: CeilingPolygonEntry[]
-  highlightedIdSet: ReadonlySet<string>
-  hoveredCeilingId: CeilingNode['id'] | null
-  hoveredSlabId: SlabNode['id'] | null
-  hoveredOpeningId: OpeningNode['id'] | null
-  isDeleteMode: boolean
-  onCeilingDoubleClick: (ceiling: CeilingNode) => void
-  onCeilingHoverChange: (ceilingId: CeilingNode['id'] | null) => void
-  onCeilingSelect: (ceilingId: CeilingNode['id'], event: ReactMouseEvent<SVGElement>) => void
-  onSlabDoubleClick: (slab: SlabNode) => void
-  onSlabHoverChange: (slabId: SlabNode['id'] | null) => void
-  onSlabSelect: (slabId: SlabNode['id'], event: ReactMouseEvent<SVGElement>) => void
-  onOpeningDoubleClick: (opening: OpeningNode) => void
-  onOpeningHoverChange: (openingId: OpeningNode['id'] | null) => void
-  onOpeningPointerDown: (openingId: OpeningNode['id'], event: ReactPointerEvent<SVGElement>) => void
-  onOpeningSelect: (openingId: OpeningNode['id'], event: ReactMouseEvent<SVGElement>) => void
-  hoveredWallId: WallNode['id'] | null
-  onWallClick: (wall: WallNode, event: ReactMouseEvent<SVGElement>) => void
-  onWallDoubleClick: (wall: WallNode, event: ReactMouseEvent<SVGElement>) => void
-  onWallHoverChange: (wallId: WallNode['id'] | null) => void
-  openingsPolygons: OpeningPolygonEntry[]
-  palette: FloorplanPalette
-  selectedIdSet: ReadonlySet<string>
-  slabPolygons: SlabPolygonEntry[]
-  wallPolygons: WallPolygonEntry[]
-  wallSelectionHatchId: string
-  unit: 'metric' | 'imperial'
+  data: ReferenceFloorData | null
+  opacity: number
 }) {
-  const selectedWallEntries = wallPolygons.filter(({ wall }) => selectedIdSet.has(wall.id))
-  const wallMeasurements =
-    selectedIdSet.size === 1 && selectedWallEntries.length === 1
-      ? getSelectedWallMeasurementOverlays(selectedWallEntries[0]!, wallPolygons, unit)
-      : []
+  if (!data) {
+    return null
+  }
+
+  const clampedOpacity = clamp(opacity, 0.1, 0.8)
 
   return (
-    <>
-      {slabPolygons.map(({ slab, polygon, holes, path }) => {
-        const isSelected = selectedIdSet.has(slab.id)
-        const isHighlighted = highlightedIdSet.has(slab.id)
-        const isDeleteHovered = isDeleteMode && hoveredSlabId === slab.id
-        const showSelectedSlabStyle = isSelected || isHighlighted
-        const slabBorderStroke = isDeleteHovered
-          ? palette.deleteStroke
-          : showSelectedSlabStyle
-            ? palette.selectedSlabStroke
-            : palette.slabStroke
-        const slabBorderWidth = showSelectedSlabStyle ? '0.065' : '0.05'
-        let slabLabel = null
+    <g opacity={clampedOpacity} pointerEvents="none">
+      {data.slabPolygons.map(({ path, slab }) => (
+        <path
+          d={path}
+          fill="rgba(100, 116, 139, 0.14)"
+          fillRule="evenodd"
+          key={slab.id}
+          stroke="rgba(100, 116, 139, 0.45)"
+          strokeWidth={1.2}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
 
-        if (isSelected) {
-          const { area, centroid } = getSlabArea(polygon, holes)
-          if (area > 0) {
-            slabLabel = (
-              <text
-                dominantBaseline="central"
-                fill={palette.measurementStroke}
-                fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
-                fontSize={FLOORPLAN_MEASUREMENT_LABEL_FONT_SIZE}
-                fontWeight="600"
-                paintOrder="stroke"
-                pointerEvents="none"
-                stroke={palette.surface}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={FLOORPLAN_MEASUREMENT_LABEL_STROKE_WIDTH}
-                style={{ userSelect: 'none' }}
-                textAnchor="middle"
-                x={toSvgX(centroid.x)}
-                y={toSvgY(centroid.y)}
-              >
-                {formatArea(area, unit)}
-              </text>
-            )
-          }
-        }
+      {data.ceilingPolygons.map(({ ceiling, path }) => (
+        <path
+          d={path}
+          fill="rgba(245, 158, 11, 0.06)"
+          fillRule="evenodd"
+          key={ceiling.id}
+          stroke="rgba(245, 158, 11, 0.28)"
+          strokeDasharray="6 4"
+          strokeWidth={1}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
 
-        return (
-          <g key={slab.id}>
-            <path
-              clipRule="evenodd"
-              d={path}
-              fill={
-                isDeleteHovered
-                  ? palette.deleteFill
-                  : showSelectedSlabStyle
-                    ? palette.selectedSlabFill
-                    : palette.slabFill
-              }
-              fillRule="evenodd"
-              onClick={
-                canSelectSlabs
-                  ? (event) => {
-                      event.stopPropagation()
-                      onSlabSelect(slab.id, event)
-                    }
-                  : undefined
-              }
-              onDoubleClick={
-                canFocusGeometry
-                  ? (event) => {
-                      event.stopPropagation()
-                      onSlabDoubleClick(slab)
-                    }
-                  : undefined
-              }
-              onPointerEnter={canSelectSlabs ? () => onSlabHoverChange(slab.id) : undefined}
-              onPointerLeave={canSelectSlabs ? () => onSlabHoverChange(null) : undefined}
-              pointerEvents={canSelectSlabs ? undefined : 'none'}
-              style={canSelectSlabs ? { cursor: EDITOR_CURSOR } : undefined}
-              stroke="none"
-            />
-            <path
-              clipRule="evenodd"
-              d={path}
-              fill="none"
-              fillRule="evenodd"
-              pointerEvents="none"
-              stroke={slabBorderStroke}
-              strokeLinejoin="round"
-              strokeOpacity={isDeleteHovered || isHighlighted ? 0.96 : 0.88}
-              strokeWidth={slabBorderWidth}
-              vectorEffect="non-scaling-stroke"
-            />
-            {slabLabel}
-          </g>
-        )
-      })}
-
-      {ceilingPolygons.map(({ ceiling, path }) => {
-        const isSelected = selectedIdSet.has(ceiling.id)
-        const isHighlighted = highlightedIdSet.has(ceiling.id)
-        const isDeleteHovered = isDeleteMode && hoveredCeilingId === ceiling.id
-        const showSelectedCeilingStyle = isSelected || isHighlighted
-        const ceilingBorderStroke = isDeleteHovered
-          ? palette.deleteStroke
-          : showSelectedCeilingStyle
-            ? palette.selectedCeilingStroke
-            : palette.ceilingStroke
-        const ceilingBorderWidth = showSelectedCeilingStyle ? '0.065' : '0.05'
-
-        return (
-          <g key={ceiling.id}>
-            <path
-              clipRule="evenodd"
-              d={path}
-              fill={
-                isDeleteHovered
-                  ? palette.deleteFill
-                  : showSelectedCeilingStyle
-                    ? palette.selectedCeilingFill
-                    : palette.ceilingFill
-              }
-              fillRule="evenodd"
-              onClick={
-                canSelectCeilings
-                  ? (event) => {
-                      event.stopPropagation()
-                      onCeilingSelect(ceiling.id, event)
-                    }
-                  : undefined
-              }
-              onDoubleClick={
-                canFocusGeometry
-                  ? (event) => {
-                      event.stopPropagation()
-                      onCeilingDoubleClick(ceiling)
-                    }
-                  : undefined
-              }
-              onPointerEnter={
-                canSelectCeilings ? () => onCeilingHoverChange(ceiling.id) : undefined
-              }
-              onPointerLeave={canSelectCeilings ? () => onCeilingHoverChange(null) : undefined}
-              pointerEvents={canSelectCeilings ? undefined : 'none'}
-              style={canSelectCeilings ? { cursor: EDITOR_CURSOR } : undefined}
-              stroke="none"
-            />
-            <path
-              clipRule="evenodd"
-              d={path}
-              fill="none"
-              fillRule="evenodd"
-              pointerEvents="none"
-              stroke={ceilingBorderStroke}
-              strokeDasharray="0.16 0.12"
-              strokeLinejoin="round"
-              strokeOpacity={isDeleteHovered || isHighlighted ? 0.96 : 0.88}
-              strokeWidth={ceilingBorderWidth}
-              vectorEffect="non-scaling-stroke"
-            />
-          </g>
-        )
-      })}
-
-      {wallPolygons.map(({ wall, polygon, points }) => {
-        const isSelected = selectedIdSet.has(wall.id)
-        const isHighlighted = highlightedIdSet.has(wall.id)
-        const isHovered = canSelectGeometry && hoveredWallId === wall.id
-        const isDeleteHovered = isDeleteMode && isHovered
-        const showSelectedWallChrome = isSelected || isHighlighted
-        const wallStroke = isDeleteHovered
-          ? palette.deleteStroke
-          : showSelectedWallChrome
-            ? palette.selectedStroke
-            : palette.wallStroke
-
-        return (
-          <g
+      {data.wallPolygons.map(({ polygon, points, wall }) =>
+        polygon.length >= 3 ? (
+          <polygon
+            fill="rgba(100, 116, 139, 0.18)"
             key={wall.id}
-            onPointerEnter={canSelectGeometry ? () => onWallHoverChange(wall.id) : undefined}
-            onPointerLeave={canSelectGeometry ? () => onWallHoverChange(null) : undefined}
-          >
-            {canSelectGeometry && (
-              <line
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onWallClick(wall, event)
-                }}
-                onDoubleClick={(event) => {
-                  event.stopPropagation()
-                  onWallDoubleClick(wall, event)
-                }}
-                pointerEvents="stroke"
-                stroke="transparent"
-                strokeLinecap="round"
-                strokeWidth={FLOORPLAN_WALL_HIT_STROKE_WIDTH}
-                style={{ cursor: EDITOR_CURSOR }}
-                vectorEffect="non-scaling-stroke"
-                x1={toSvgX(wall.start[0])}
-                x2={toSvgX(wall.end[0])}
-                y1={toSvgY(wall.start[1])}
-                y2={toSvgY(wall.end[1])}
-              />
-            )}
-            <polygon
-              fill={isDeleteHovered ? palette.deleteWallFill : palette.wallFill}
-              onClick={
-                canSelectGeometry
-                  ? (event) => {
-                      event.stopPropagation()
-                      onWallClick(wall, event)
-                    }
-                  : undefined
-              }
-              onDoubleClick={
-                canSelectGeometry
-                  ? (event) => {
-                      event.stopPropagation()
-                      onWallDoubleClick(wall, event)
-                    }
-                  : undefined
-              }
-              points={points}
-              stroke={wallStroke}
-              strokeOpacity={1}
-              strokeWidth={showSelectedWallChrome ? '1.5' : '1'}
-              style={{ cursor: EDITOR_CURSOR }}
-              vectorEffect="non-scaling-stroke"
-            />
-            {isSelected && !isDeleteHovered ? (
-              <polygon
-                fill={`url(#${wallSelectionHatchId})`}
-                opacity={1}
-                points={points}
-                pointerEvents="none"
-              />
-            ) : null}
-          </g>
-        )
-      })}
-
-      {openingsPolygons.map(({ opening, polygon, points }) => {
-        const isSelected = selectedIdSet.has(opening.id)
-        const isSelectionHighlighted = highlightedIdSet.has(opening.id)
-        const isHovered = canSelectGeometry && hoveredOpeningId === opening.id
-        const isDeleteHovered = isDeleteMode && isHovered
-        const centerLine = getOpeningCenterLine(polygon)
-
-        if (opening.type === 'window') {
-          if (polygon.length < 4) return null
-          if (!centerLine) return null
-          const [p1, p2, p3, p4] = polygon
-          const tangentDx = p2!.x - p1!.x
-          const tangentDy = p2!.y - p1!.y
-          const tangentLength = Math.hypot(tangentDx, tangentDy)
-          const normalDx = p4!.x - p1!.x
-          const normalDy = p4!.y - p1!.y
-          const normalLength = Math.hypot(normalDx, normalDy)
-
-          if (tangentLength < 1e-6 || normalLength < 1e-6) return null
-
-          const tangentX = tangentDx / tangentLength
-          const tangentY = tangentDy / tangentLength
-          const normalX = normalDx / normalLength
-          const normalY = normalDy / normalLength
-          const tangentInset = Math.min(tangentLength * 0.08, 0.12)
-          const normalInset = Math.min(normalLength * 0.22, 0.07)
-          const insetInnerStart = {
-            x: p1!.x + tangentX * tangentInset + normalX * normalInset,
-            y: p1!.y + tangentY * tangentInset + normalY * normalInset,
-          }
-          const insetInnerEnd = {
-            x: p2!.x - tangentX * tangentInset + normalX * normalInset,
-            y: p2!.y - tangentY * tangentInset + normalY * normalInset,
-          }
-          const insetOuterEnd = {
-            x: p3!.x - tangentX * tangentInset - normalX * normalInset,
-            y: p3!.y - tangentY * tangentInset - normalY * normalInset,
-          }
-          const insetOuterStart = {
-            x: p4!.x + tangentX * tangentInset - normalX * normalInset,
-            y: p4!.y + tangentY * tangentInset - normalY * normalInset,
-          }
-          const centerStart = {
-            x: (insetInnerStart.x + insetOuterStart.x) / 2,
-            y: (insetInnerStart.y + insetOuterStart.y) / 2,
-          }
-          const centerEnd = {
-            x: (insetInnerEnd.x + insetOuterEnd.x) / 2,
-            y: (insetInnerEnd.y + insetOuterEnd.y) / 2,
-          }
-          const symbolStroke =
-            isSelected || isSelectionHighlighted ? '#f97316' : 'rgba(31, 41, 55, 0.92)'
-          const symbolFill = 'rgba(255, 255, 255, 0.96)'
-          const symbolStrokeWidth = isSelected || isSelectionHighlighted ? '1.9' : '1.25'
-          const innerStrokeWidth = isSelected || isSelectionHighlighted ? '1.3' : '0.9'
-          const detailStrokeWidth = isSelected || isSelectionHighlighted ? '1.05' : '0.75'
-          const markerX = (p1!.x + p2!.x + p3!.x + p4!.x) / 4
-          const markerY = (p1!.y + p2!.y + p3!.y + p4!.y) / 4
-
-          return (
-            <g
-              key={opening.id}
-              onClick={
-                canSelectGeometry
-                  ? (event) => {
-                      event.stopPropagation()
-                      onOpeningSelect(opening.id, event)
-                    }
-                  : undefined
-              }
-              onDoubleClick={
-                canFocusGeometry
-                  ? (event) => {
-                      event.stopPropagation()
-                      onOpeningDoubleClick(opening)
-                    }
-                  : undefined
-              }
-              onPointerDown={
-                canFocusGeometry && isSelected
-                  ? (event) => {
-                      if (event.button === 0) {
-                        onOpeningPointerDown(opening.id, event)
-                      }
-                    }
-                  : undefined
-              }
-              onPointerEnter={
-                canSelectGeometry
-                  ? () => {
-                      onWallHoverChange(null)
-                      onOpeningHoverChange(opening.id)
-                    }
-                  : undefined
-              }
-              onPointerLeave={canSelectGeometry ? () => onOpeningHoverChange(null) : undefined}
-              style={{ cursor: EDITOR_CURSOR }}
-            >
-              {canSelectGeometry && (
-                <polygon
-                  fill="transparent"
-                  points={points}
-                  pointerEvents="all"
-                  stroke="transparent"
-                  strokeWidth={FLOORPLAN_OPENING_HIT_STROKE_WIDTH}
-                  vectorEffect="non-scaling-stroke"
-                />
-              )}
-              <polygon
-                fill={isDeleteHovered ? palette.deleteFill : symbolFill}
-                points={points}
-                stroke={isDeleteHovered ? palette.deleteStroke : symbolStroke}
-                strokeOpacity={1}
-                strokeWidth={symbolStrokeWidth}
-                vectorEffect="non-scaling-stroke"
-              />
-              <polygon
-                fill="none"
-                points={formatPolygonPoints([
-                  insetInnerStart,
-                  insetInnerEnd,
-                  insetOuterEnd,
-                  insetOuterStart,
-                ])}
-                stroke={isDeleteHovered ? palette.deleteStroke : symbolStroke}
-                strokeWidth={innerStrokeWidth}
-                vectorEffect="non-scaling-stroke"
-              />
-              <line
-                stroke={isDeleteHovered ? palette.deleteStroke : symbolStroke}
-                strokeWidth={detailStrokeWidth}
-                vectorEffect="non-scaling-stroke"
-                x1={toSvgX(centerStart.x)}
-                x2={toSvgX(centerEnd.x)}
-                y1={toSvgY(centerStart.y)}
-                y2={toSvgY(centerEnd.y)}
-              />
-              {[0.25, 0.5, 0.75].map((ratio) => {
-                const topPoint = {
-                  x: insetInnerStart.x + (insetInnerEnd.x - insetInnerStart.x) * ratio,
-                  y: insetInnerStart.y + (insetInnerEnd.y - insetInnerStart.y) * ratio,
-                }
-                const bottomPoint = {
-                  x: insetOuterStart.x + (insetOuterEnd.x - insetOuterStart.x) * ratio,
-                  y: insetOuterStart.y + (insetOuterEnd.y - insetOuterStart.y) * ratio,
-                }
-                const midPoint = {
-                  x: (topPoint.x + bottomPoint.x) / 2,
-                  y: (topPoint.y + bottomPoint.y) / 2,
-                }
-                const mullionHalf = normalLength * 0.18
-
-                return (
-                  <line
-                    key={`${opening.id}-mullion-${ratio}`}
-                    stroke={isDeleteHovered ? palette.deleteStroke : symbolStroke}
-                    strokeWidth={detailStrokeWidth}
-                    vectorEffect="non-scaling-stroke"
-                    x1={toSvgX(midPoint.x - normalX * mullionHalf)}
-                    x2={toSvgX(midPoint.x + normalX * mullionHalf)}
-                    y1={toSvgY(midPoint.y - normalY * mullionHalf)}
-                    y2={toSvgY(midPoint.y + normalY * mullionHalf)}
-                  />
-                )
-              })}
-              {isSelected ? (
-                <>
-                  <circle
-                    cx={toSvgX(markerX)}
-                    cy={toSvgY(markerY)}
-                    fill="#f97316"
-                    r="0.1"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                  <circle
-                    cx={toSvgX(markerX)}
-                    cy={toSvgY(markerY)}
-                    fill="none"
-                    r="0.17"
-                    stroke="rgba(249, 115, 22, 0.4)"
-                    strokeWidth="2"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                  <circle
-                    cx={toSvgX(markerX)}
-                    cy={toSvgY(markerY)}
-                    fill="none"
-                    r="0.17"
-                    stroke="#ffffff"
-                    strokeWidth="1.5"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                </>
-              ) : null}
-            </g>
-          )
-        }
-
-        if (opening.type === 'door') {
-          if (polygon.length < 4) return null
-          if (!centerLine) return null
-          const [p1, p2, p3, p4] = polygon
-          const svgP1 = toSvgPoint(p1!)
-          const svgP2 = toSvgPoint(p2!)
-          const svgP3 = toSvgPoint(p3!)
-          const svgP4 = toSvgPoint(p4!)
-          const centerX = (p1!.x + p2!.x + p3!.x + p4!.x) / 4
-          const centerY = (p1!.y + p2!.y + p3!.y + p4!.y) / 4
-          const cx = toSvgX(centerX)
-          const cy = toSvgY(centerY)
-
-          const dirX = svgP2.x - svgP1.x
-          const dirY = svgP2.y - svgP1.y
-          const len = Math.sqrt(dirX * dirX + dirY * dirY)
-          const nx = dirX / len
-          const ny = dirY / len
-
-          const px = -ny
-          const py = nx
-
-          const hingesSide = opening.hingesSide ?? 'left'
-          const swingDirection = opening.swingDirection ?? 'inward'
-          const width = opening.width
-          const doorColor = isSelected || isSelectionHighlighted ? '#f97316' : '#3f3f46'
-          const swingColor =
-            isSelected || isSelectionHighlighted
-              ? 'rgba(249, 115, 22, 0.78)'
-              : 'rgba(63, 63, 70, 0.35)'
-          const openingFill =
-            isSelected || isSelectionHighlighted
-              ? 'rgba(249, 115, 22, 0.12)'
-              : 'rgba(255, 255, 255, 0.96)'
-          const sweepFlag =
-            hingesSide === 'left'
-              ? swingDirection === 'inward'
-                ? 0
-                : 1
-              : swingDirection === 'inward'
-                ? 1
-                : 0
-
-          const hx = cx - nx * (width / 2) * (hingesSide === 'left' ? 1 : -1)
-          const hy = cy - ny * (width / 2) * (hingesSide === 'left' ? 1 : -1)
-
-          const ox = hx + px * width * (swingDirection === 'inward' ? 1 : -1)
-          const oy = hy + py * width * (swingDirection === 'inward' ? 1 : -1)
-
-          const ox2 = cx + nx * (width / 2) * (hingesSide === 'left' ? 1 : -1)
-          const oy2 = cy + ny * (width / 2) * (hingesSide === 'left' ? 1 : -1)
-
-          return (
-            <g
-              key={opening.id}
-              onClick={
-                canSelectGeometry
-                  ? (event) => {
-                      event.stopPropagation()
-                      onOpeningSelect(opening.id, event)
-                    }
-                  : undefined
-              }
-              onDoubleClick={
-                canFocusGeometry
-                  ? (event) => {
-                      event.stopPropagation()
-                      onOpeningDoubleClick(opening)
-                    }
-                  : undefined
-              }
-              onPointerDown={
-                canFocusGeometry && isSelected
-                  ? (event) => {
-                      if (event.button === 0) {
-                        onOpeningPointerDown(opening.id, event)
-                      }
-                    }
-                  : undefined
-              }
-              onPointerEnter={
-                canSelectGeometry
-                  ? () => {
-                      onWallHoverChange(null)
-                      onOpeningHoverChange(opening.id)
-                    }
-                  : undefined
-              }
-              onPointerLeave={canSelectGeometry ? () => onOpeningHoverChange(null) : undefined}
-              style={{ cursor: EDITOR_CURSOR }}
-            >
-              {canSelectGeometry && (
-                <polygon
-                  fill="transparent"
-                  points={points}
-                  pointerEvents="all"
-                  stroke="transparent"
-                  strokeWidth={FLOORPLAN_OPENING_HIT_STROKE_WIDTH}
-                  vectorEffect="non-scaling-stroke"
-                />
-              )}
-              <polygon
-                fill={isDeleteHovered ? palette.deleteFill : openingFill}
-                points={points}
-                stroke={isDeleteHovered ? palette.deleteStroke : doorColor}
-                strokeOpacity={1}
-                strokeWidth={isSelected || isSelectionHighlighted ? '2.25' : '1.25'}
-                vectorEffect="non-scaling-stroke"
-              />
-              {[centerLine.start, centerLine.end].map((point, index) => {
-                const svgPoint = toSvgPoint(point)
-                const jambSize = 0.18
-                return (
-                  <line
-                    key={`${opening.id}-jamb-${index}`}
-                    stroke={isDeleteHovered ? palette.deleteStroke : doorColor}
-                    strokeWidth={isSelected || isSelectionHighlighted ? '2.5' : '1.5'}
-                    vectorEffect="non-scaling-stroke"
-                    x1={svgPoint.x - px * jambSize * 0.5}
-                    x2={svgPoint.x + px * jambSize * 0.5}
-                    y1={svgPoint.y - py * jambSize * 0.5}
-                    y2={svgPoint.y + py * jambSize * 0.5}
-                  />
-                )
-              })}
-              <line
-                stroke={isDeleteHovered ? palette.deleteStroke : doorColor}
-                strokeWidth={isSelected || isSelectionHighlighted ? '2.5' : '1.75'}
-                vectorEffect="non-scaling-stroke"
-                x1={hx}
-                x2={ox}
-                y1={hy}
-                y2={oy}
-              />
-              <path
-                d={`M ${ox} ${oy} A ${width} ${width} 0 0 ${sweepFlag} ${ox2} ${oy2}`}
-                fill="none"
-                stroke={isDeleteHovered ? palette.deleteStroke : swingColor}
-                strokeWidth={isSelected || isSelectionHighlighted ? '2' : '1.25'}
-                vectorEffect="non-scaling-stroke"
-              />
-              <circle
-                cx={hx}
-                cy={hy}
-                fill={isDeleteHovered ? palette.deleteStroke : doorColor}
-                r="0.055"
-                vectorEffect="non-scaling-stroke"
-              />
-              {isSelected ? (
-                <>
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    fill="#f97316"
-                    r="0.1"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    fill="none"
-                    r="0.17"
-                    stroke="rgba(249, 115, 22, 0.4)"
-                    strokeWidth="2"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    fill="none"
-                    r="0.17"
-                    stroke="#ffffff"
-                    strokeWidth="1.5"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                </>
-              ) : null}
-            </g>
-          )
-        }
-
-        return null
-      })}
-
-      <FloorplanMeasurementsLayer
-        className="wall-dimension"
-        measurements={wallMeasurements}
-        palette={palette}
-      />
-    </>
-  )
-})
-
-const FloorplanFenceLayer = memo(function FloorplanFenceLayer({
-  canFocusGeometry,
-  canSelectGeometry,
-  fenceEntries,
-  highlightedIdSet,
-  hoveredFenceId,
-  isDeleteMode,
-  onFenceDoubleClick,
-  onFenceHoverChange,
-  onFenceHoverEnter,
-  onFencePointerDown,
-  onFenceSelect,
-  palette,
-  selectedIdSet,
-}: {
-  canFocusGeometry: boolean
-  canSelectGeometry: boolean
-  fenceEntries: FloorplanFenceEntry[]
-  highlightedIdSet: ReadonlySet<string>
-  hoveredFenceId: FenceNode['id'] | null
-  isDeleteMode: boolean
-  onFenceDoubleClick: (fence: FenceNode, event: ReactMouseEvent<SVGElement>) => void
-  onFenceHoverChange: (fenceId: FenceNode['id'] | null) => void
-  onFenceHoverEnter: (fenceId: FenceNode['id']) => void
-  onFencePointerDown: (fenceId: FenceNode['id'], event: ReactPointerEvent<SVGElement>) => void
-  onFenceSelect: (fence: FenceNode, event: ReactMouseEvent<SVGElement>) => void
-  palette: FloorplanPalette
-  selectedIdSet: ReadonlySet<string>
-}) {
-  if (fenceEntries.length === 0) {
-    return null
-  }
-
-  return (
-    <>
-      {fenceEntries.map(({ fence, markerFrames, path }) => {
-        const isSelected = selectedIdSet.has(fence.id)
-        const isHighlighted = highlightedIdSet.has(fence.id)
-        const isHovered = hoveredFenceId === fence.id
-        const isDeleteHovered = isDeleteMode && isHovered
-        const isActive = isSelected || isHighlighted
-        const showInteractiveChrome = isActive || isHovered
-        const fenceStroke = isDeleteHovered
-          ? palette.deleteStroke
-          : isActive
-            ? palette.selectedStroke
-            : isHovered
-              ? palette.wallHoverStroke
-              : '#111827'
-        const fenceAccent = fenceStroke
-        const fenceUnderlayStroke = isDeleteHovered ? palette.surface : 'rgba(255, 255, 255, 0.98)'
-        const fenceGlowStroke = isDeleteHovered
-          ? palette.deleteStroke
-          : isActive
-            ? palette.selectedStroke
-            : palette.wallHoverStroke
-        const fenceGlowOpacity = isDeleteHovered ? 0.18 : isActive ? 0.22 : isHovered ? 0.14 : 0
-        const fenceUnderlayWidth = isActive ? '6.5' : isHovered ? '6' : '5.2'
-        const fenceStrokeWidth = isActive ? '2.6' : isHovered ? '2.35' : '2.05'
-        const privacyMarkerWidth = clamp(fence.postSize * 0.58, 0.038, 0.068)
-        const privacyMarkerHeight = clamp(
-          Math.max(fence.baseHeight * 0.5, fence.postSize * 1.4),
-          0.1,
-          0.17,
-        )
-        const railMarkerRadius = clamp(fence.postSize * 0.52, 0.048, 0.078)
-        const slatMarkerHalf = clamp(fence.postSize * 0.42, 0.03, 0.055)
-        const markerStrokeWidth = isActive ? '1.65' : '1.35'
-
-        return (
-          <g
-            key={fence.id}
-            onPointerEnter={canSelectGeometry ? () => onFenceHoverEnter(fence.id) : undefined}
-            onPointerLeave={canSelectGeometry ? () => onFenceHoverChange(null) : undefined}
-          >
-            {showInteractiveChrome ? (
-              <path
-                d={path}
-                fill="none"
-                pointerEvents="none"
-                stroke={fenceGlowStroke}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeOpacity={fenceGlowOpacity}
-                strokeWidth={isActive ? '9.5' : '8.2'}
-                vectorEffect="non-scaling-stroke"
-              />
-            ) : null}
-            <path
-              d={path}
-              fill="none"
-              pointerEvents="none"
-              stroke={fenceUnderlayStroke}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeOpacity={0.98}
-              strokeWidth={fenceUnderlayWidth}
-              vectorEffect="non-scaling-stroke"
-            />
-            <path
-              d={path}
-              fill="none"
-              pointerEvents="none"
-              stroke={fenceStroke}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={fenceStrokeWidth}
-              vectorEffect="non-scaling-stroke"
-            />
-            {markerFrames.map(({ angleDeg, point }, markerIndex) => {
-              const svgPoint = toSvgPoint(point)
-
-              if (fence.style === 'privacy') {
-                return (
-                  <g
-                    key={`${fence.id}:marker:${markerIndex}`}
-                    pointerEvents="none"
-                    transform={`translate(${svgPoint.x} ${svgPoint.y}) rotate(${angleDeg})`}
-                  >
-                    <rect
-                      fill={palette.surface}
-                      height={privacyMarkerHeight + 0.038}
-                      rx="0.014"
-                      width={privacyMarkerWidth + 0.032}
-                      x={-(privacyMarkerWidth + 0.032) / 2}
-                      y={-(privacyMarkerHeight + 0.038) / 2}
-                    />
-                    <rect
-                      fill={fenceAccent}
-                      height={privacyMarkerHeight}
-                      rx="0.01"
-                      width={privacyMarkerWidth}
-                      x={-privacyMarkerWidth / 2}
-                      y={-privacyMarkerHeight / 2}
-                    />
-                  </g>
-                )
-              }
-
-              if (fence.style === 'rail') {
-                return (
-                  <g key={`${fence.id}:marker:${markerIndex}`} pointerEvents="none">
-                    <circle
-                      cx={svgPoint.x}
-                      cy={svgPoint.y}
-                      fill={palette.surface}
-                      r={railMarkerRadius + 0.018}
-                    />
-                    <circle
-                      cx={svgPoint.x}
-                      cy={svgPoint.y}
-                      fill={palette.surface}
-                      r={railMarkerRadius}
-                      stroke={fenceAccent}
-                      strokeWidth={markerStrokeWidth}
-                      vectorEffect="non-scaling-stroke"
-                    />
-                    <circle
-                      cx={svgPoint.x}
-                      cy={svgPoint.y}
-                      fill={fenceAccent}
-                      fillOpacity={isActive ? 0.24 : 0.18}
-                      r={railMarkerRadius * 0.34}
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  </g>
-                )
-              }
-
-              return (
-                <g
-                  key={`${fence.id}:marker:${markerIndex}`}
-                  pointerEvents="none"
-                  transform={`translate(${svgPoint.x} ${svgPoint.y}) rotate(${angleDeg})`}
-                >
-                  <line
-                    stroke={palette.surface}
-                    strokeLinecap="round"
-                    strokeWidth="2.8"
-                    vectorEffect="non-scaling-stroke"
-                    x1={-slatMarkerHalf}
-                    x2={slatMarkerHalf}
-                    y1={-slatMarkerHalf}
-                    y2={slatMarkerHalf}
-                  />
-                  <line
-                    stroke={palette.surface}
-                    strokeLinecap="round"
-                    strokeWidth="2.8"
-                    vectorEffect="non-scaling-stroke"
-                    x1={slatMarkerHalf}
-                    x2={-slatMarkerHalf}
-                    y1={-slatMarkerHalf}
-                    y2={slatMarkerHalf}
-                  />
-                  <line
-                    stroke={fenceAccent}
-                    strokeLinecap="round"
-                    strokeWidth={markerStrokeWidth}
-                    vectorEffect="non-scaling-stroke"
-                    x1={-slatMarkerHalf}
-                    x2={slatMarkerHalf}
-                    y1={-slatMarkerHalf}
-                    y2={slatMarkerHalf}
-                  />
-                  <line
-                    stroke={fenceAccent}
-                    strokeLinecap="round"
-                    strokeWidth={markerStrokeWidth}
-                    vectorEffect="non-scaling-stroke"
-                    x1={slatMarkerHalf}
-                    x2={-slatMarkerHalf}
-                    y1={-slatMarkerHalf}
-                    y2={slatMarkerHalf}
-                  />
-                </g>
-              )
-            })}
-            <path
-              d={path}
-              fill="none"
-              onClick={
-                canSelectGeometry
-                  ? (event) => {
-                      event.stopPropagation()
-                      onFenceSelect(fence, event)
-                    }
-                  : undefined
-              }
-              onDoubleClick={
-                canFocusGeometry
-                  ? (event) => {
-                      event.stopPropagation()
-                      onFenceDoubleClick(fence, event)
-                    }
-                  : undefined
-              }
-              onPointerDown={
-                canSelectGeometry && isSelected
-                  ? (event) => {
-                      if (event.button === 0) {
-                        onFencePointerDown(fence.id, event)
-                      }
-                    }
-                  : undefined
-              }
-              pointerEvents={canSelectGeometry ? 'stroke' : 'none'}
-              stroke="transparent"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={FLOORPLAN_OPENING_HIT_STROKE_WIDTH}
-              style={canSelectGeometry ? { cursor: EDITOR_CURSOR } : undefined}
-              vectorEffect="non-scaling-stroke"
-            />
-          </g>
-        )
-      })}
-    </>
-  )
-})
-
-// Renders an item's 2D floor-plan image (top-down view, object-fit:contain)
-// inside its footprint rectangle. Placed at the same scene position/rotation
-// as the polygon so it lines up exactly.
-function FloorplanItemImage({
-  url,
-  center,
-  rotation,
-  width,
-  depth,
-}: {
-  url: string
-  center: Point2D
-  rotation: number
-  width: number
-  depth: number
-}) {
-  const resolvedUrl = useResolvedAssetUrl(url)
-  if (!resolvedUrl) return null
-  const rotationDeg = (-rotation * 180) / Math.PI
-  return (
-    <g
-      pointerEvents="none"
-      transform={`translate(${toSvgX(center.x)} ${toSvgY(center.y)}) rotate(${rotationDeg})`}
-    >
-      <image
-        height={depth}
-        href={resolvedUrl}
-        preserveAspectRatio="xMidYMid meet"
-        width={width}
-        x={-width / 2}
-        y={-depth / 2}
-      />
-    </g>
-  )
-}
-
-const FloorplanNodeLayer = memo(function FloorplanNodeLayer({
-  canFocusItems,
-  canFocusStairs,
-  canSelectItems,
-  canSelectStairs,
-  highlightedIdSet,
-  hoveredItemId,
-  hoveredStairId,
-  isDeleteMode,
-  isFurnishContextActive,
-  itemEntries,
-  onItemDoubleClick,
-  onItemHoverChange,
-  onItemHoverEnter,
-  onItemPointerDown,
-  onItemSelect,
-  onStairDoubleClick,
-  onStairHoverChange,
-  onStairHoverEnter,
-  onStairPointerDown,
-  onStairSelect,
-  palette,
-  selectedIdSet,
-  stairEntries,
-  unit,
-}: {
-  canFocusItems: boolean
-  canFocusStairs: boolean
-  canSelectItems: boolean
-  canSelectStairs: boolean
-  highlightedIdSet: ReadonlySet<string>
-  hoveredItemId: ItemNode['id'] | null
-  hoveredStairId: StairNode['id'] | null
-  isDeleteMode: boolean
-  isFurnishContextActive: boolean
-  itemEntries: FloorplanItemEntry[]
-  onItemDoubleClick: (item: ItemNode, event: ReactMouseEvent<SVGElement>) => void
-  onItemHoverChange: (itemId: ItemNode['id'] | null) => void
-  onItemHoverEnter: (itemId: ItemNode['id']) => void
-  onItemPointerDown: (itemId: ItemNode['id'], event: ReactPointerEvent<SVGElement>) => void
-  onItemSelect: (itemId: ItemNode['id'], event: ReactMouseEvent<SVGElement>) => void
-  onStairDoubleClick: (stair: StairNode, event: ReactMouseEvent<SVGElement>) => void
-  onStairHoverChange: (stairId: StairNode['id'] | null) => void
-  onStairHoverEnter: (stairId: StairNode['id']) => void
-  onStairPointerDown: (stairId: StairNode['id'], event: ReactPointerEvent<SVGElement>) => void
-  onStairSelect: (stairId: StairNode['id'], event: ReactMouseEvent<SVGElement>) => void
-  palette: FloorplanPalette
-  selectedIdSet: ReadonlySet<string>
-  stairEntries: FloorplanStairEntry[]
-  unit: 'metric' | 'imperial'
-}) {
-  if (itemEntries.length === 0 && stairEntries.length === 0) {
-    return null
-  }
-
-  const itemNodes = itemEntries.map((itemEntry) => {
-    const { item, points, polygon, center, rotation, width, depth } = itemEntry
-    const itemDimensionMeasurements = getItemDimensionMeasurementOverlays(itemEntry, unit)
-    const isSelected = selectedIdSet.has(item.id)
-    const isHighlighted = highlightedIdSet.has(item.id)
-    const isHovered = hoveredItemId === item.id
-    const isDeleteHovered = isDeleteMode && isHovered
-    const isSelectionActive = isSelected || isHighlighted
-    const showHighlight = isDeleteHovered || isSelectionActive || isHovered
-    const stroke = isDeleteHovered
-      ? palette.deleteStroke
-      : isSelectionActive
-        ? palette.selectedStroke
-        : palette.openingStroke
-    const highlightStroke = isDeleteHovered
-      ? palette.deleteStroke
-      : isSelectionActive
-        ? palette.selectedStroke
-        : palette.wallHoverStroke
-    const fill = isDeleteHovered
-      ? palette.deleteFill
-      : isSelectionActive
-        ? palette.selectedFill
-        : palette.openingFill
-    const crossStrokeOpacity = isDeleteHovered
-      ? 0.76
-      : isSelectionActive
-        ? 0.72
-        : isHovered
-          ? 0.58
-          : 0.52
-    const floorPlanUrl = item.asset.floorPlanUrl
-    const diagonalAStart = polygon[0]
-    const diagonalAEnd = polygon[2]
-    const diagonalBStart = polygon[1]
-    const diagonalBEnd = polygon[3]
-
-    return (
-      <g
-        key={item.id}
-        onClick={
-          canSelectItems
-            ? (event) => {
-                event.stopPropagation()
-                onItemSelect(item.id, event)
-              }
-            : undefined
-        }
-        onDoubleClick={
-          canFocusItems
-            ? (event) => {
-                event.stopPropagation()
-                onItemDoubleClick(item, event)
-              }
-            : undefined
-        }
-        onPointerDown={
-          canFocusItems && isSelected
-            ? (event) => {
-                if (event.button === 0) {
-                  onItemPointerDown(item.id, event)
-                }
-              }
-            : undefined
-        }
-        onPointerEnter={canSelectItems ? () => onItemHoverEnter(item.id) : undefined}
-        onPointerLeave={canSelectItems ? () => onItemHoverChange(null) : undefined}
-        pointerEvents={canSelectItems ? undefined : 'none'}
-        style={canSelectItems ? { cursor: EDITOR_CURSOR } : undefined}
-      >
-        <title>{item.name || item.asset.name}</title>
-        <polygon
-          fill="none"
-          pointerEvents="none"
-          points={points}
-          stroke={highlightStroke}
-          strokeLinejoin="round"
-          strokeOpacity={isDeleteHovered || isSelectionActive ? 0.22 : 0.16}
-          strokeWidth={FLOORPLAN_WALL_HOVER_GLOW_STROKE_WIDTH}
-          style={{
-            opacity: showHighlight ? 1 : 0,
-            transition: FLOORPLAN_HOVER_TRANSITION,
-          }}
-          vectorEffect="non-scaling-stroke"
-        />
-        <polygon
-          fill="none"
-          pointerEvents="none"
-          points={points}
-          stroke={highlightStroke}
-          strokeLinejoin="round"
-          strokeOpacity={isDeleteHovered || isSelectionActive ? 0.6 : 0.48}
-          strokeWidth={FLOORPLAN_WALL_HOVER_RING_STROKE_WIDTH}
-          style={{
-            opacity: showHighlight ? 1 : 0,
-            transition: FLOORPLAN_HOVER_TRANSITION,
-          }}
-          vectorEffect="non-scaling-stroke"
-        />
-        <polygon
-          fill={fill}
-          fillOpacity={
-            isDeleteHovered
-              ? 0.16
-              : isSelectionActive
-                ? 0.1
-                : isHovered
-                  ? isFurnishContextActive
-                    ? 0.045
-                    : 0.03
-                  : isFurnishContextActive
-                    ? 0.03
-                    : 0.015
-          }
-          points={points}
-          stroke={stroke}
-          strokeLinejoin="round"
-          strokeOpacity={1}
-          strokeWidth={FLOORPLAN_NODE_FOOTPRINT_STROKE_WIDTH}
-        />
-        {floorPlanUrl ? (
-          <FloorplanItemImage
-            center={center}
-            depth={depth}
-            rotation={rotation}
-            url={floorPlanUrl}
-            width={width}
+            points={points}
+            stroke="rgba(71, 85, 105, 0.7)"
+            strokeWidth={1.25}
+            vectorEffect="non-scaling-stroke"
           />
-        ) : (
-          <>
-            {diagonalAStart && diagonalAEnd && (
-              <line
-                pointerEvents="none"
-                stroke={stroke}
-                strokeLinecap="round"
-                strokeOpacity={crossStrokeOpacity}
-                strokeWidth={FLOORPLAN_NODE_FOOTPRINT_CROSS_STROKE_WIDTH}
-                x1={toSvgX(diagonalAStart.x)}
-                x2={toSvgX(diagonalAEnd.x)}
-                y1={toSvgY(diagonalAStart.y)}
-                y2={toSvgY(diagonalAEnd.y)}
-              />
-            )}
-            {diagonalBStart && diagonalBEnd && (
-              <line
-                pointerEvents="none"
-                stroke={stroke}
-                strokeLinecap="round"
-                strokeOpacity={crossStrokeOpacity}
-                strokeWidth={FLOORPLAN_NODE_FOOTPRINT_CROSS_STROKE_WIDTH}
-                x1={toSvgX(diagonalBStart.x)}
-                x2={toSvgX(diagonalBEnd.x)}
-                y1={toSvgY(diagonalBStart.y)}
-                y2={toSvgY(diagonalBEnd.y)}
-              />
-            )}
-          </>
-        )}
-        {itemDimensionMeasurements.length > 0 ? (
-          <FloorplanMeasurementsLayer
-            className="item-dimension-measurement"
-            measurements={itemDimensionMeasurements}
-            palette={palette}
-          />
-        ) : null}
-      </g>
-    )
-  })
-
-  return (
-    <>
-      {isFurnishContextActive ? (
-        <>
-          <FloorplanStairLayer
-            canFocusStairs={canFocusStairs}
-            canSelectStairs={canSelectStairs}
-            cursor={EDITOR_CURSOR}
-            highlightedIdSet={highlightedIdSet}
-            hitStrokeWidth={FLOORPLAN_OPENING_HIT_STROKE_WIDTH}
-            hoveredStairId={hoveredStairId}
-            isDeleteMode={isDeleteMode}
-            onStairDoubleClick={onStairDoubleClick}
-            onStairHoverChange={onStairHoverChange}
-            onStairHoverEnter={onStairHoverEnter}
-            onStairPointerDown={onStairPointerDown}
-            onStairSelect={onStairSelect}
-            palette={palette}
-            selectedIdSet={selectedIdSet}
-            stairEntries={stairEntries}
-          />
-          {itemNodes}
-        </>
-      ) : (
-        <>
-          {itemNodes}
-          <FloorplanStairLayer
-            canFocusStairs={canFocusStairs}
-            canSelectStairs={canSelectStairs}
-            cursor={EDITOR_CURSOR}
-            highlightedIdSet={highlightedIdSet}
-            hitStrokeWidth={FLOORPLAN_OPENING_HIT_STROKE_WIDTH}
-            hoveredStairId={hoveredStairId}
-            isDeleteMode={isDeleteMode}
-            onStairDoubleClick={onStairDoubleClick}
-            onStairHoverChange={onStairHoverChange}
-            onStairHoverEnter={onStairHoverEnter}
-            onStairPointerDown={onStairPointerDown}
-            onStairSelect={onStairSelect}
-            palette={palette}
-            selectedIdSet={selectedIdSet}
-            stairEntries={stairEntries}
-          />
-        </>
+        ) : null,
       )}
-    </>
+
+      {data.fenceEntries.map(({ fence, path }) => (
+        <path
+          d={path}
+          fill="none"
+          key={fence.id}
+          stroke="rgba(71, 85, 105, 0.65)"
+          strokeDasharray="5 4"
+          strokeLinecap="round"
+          strokeWidth={1.5}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+
+      {data.columnEntries.map(({ column, points }) => (
+        <polygon
+          fill="rgba(124, 58, 237, 0.12)"
+          key={column.id}
+          points={points}
+          stroke="rgba(88, 28, 135, 0.55)"
+          strokeWidth={1.1}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+
+      {data.openingPolygons.map(({ opening, points }) => (
+        <polygon
+          fill="rgba(255, 255, 255, 0.72)"
+          key={opening.id}
+          points={points}
+          stroke="rgba(51, 65, 85, 0.72)"
+          strokeWidth={1.1}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+
+      {data.itemEntries.map(({ item, points }) => (
+        <polygon
+          fill="rgba(71, 85, 105, 0.12)"
+          key={item.id}
+          points={points}
+          stroke="rgba(71, 85, 105, 0.5)"
+          strokeWidth={1}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+    </g>
   )
 })
 
@@ -4569,26 +3365,6 @@ const FloorplanZoneLayer = memo(function FloorplanZoneLayer({
 })
 
 const FLOORPLAN_ZONE_LABEL_FONT_SIZE = 0.2
-
-/** Compute polygon centroid using the shoelace formula */
-const polygonCentroid = (polygon: Point2D[]): { x: number; y: number } => {
-  let signedArea = 0
-  let cx = 0
-  let cy = 0
-
-  for (let i = 0; i < polygon.length; i++) {
-    const p0 = polygon[i]!
-    const p1 = polygon[(i + 1) % polygon.length]!
-    const cross = p0.x * p1.y - p1.x * p0.y
-    signedArea += cross
-    cx += (p0.x + p1.x) * cross
-    cy += (p0.y + p1.y) * cross
-  }
-
-  signedArea /= 2
-  const factor = 1 / (6 * signedArea)
-  return { x: cx * factor, y: cy * factor }
-}
 
 function FloorplanZoneLabelInput({
   centroid,
@@ -4699,7 +3475,7 @@ function FloorplanZoneLabel({
     if (textRef.current) {
       setTextWidth(textRef.current.getComputedTextLength())
     }
-  }, [zone.name])
+  }, [])
 
   const isDeleteMode = mode === 'delete'
 
@@ -4774,409 +3550,34 @@ function FloorplanZoneLabel({
   )
 }
 
-const FloorplanZoneLabelLayer = memo(function FloorplanZoneLabelLayer({
-  onLabelHoverChange,
-  onZoneLabelClick,
-  selectedZoneId,
-  svgRef,
-  viewBox,
-  zonePolygons,
-}: {
-  onLabelHoverChange: (zoneId: ZoneNodeType['id'] | null) => void
-  onZoneLabelClick: (zoneId: ZoneNodeType['id'], event: ReactMouseEvent<SVGElement>) => void
-  selectedZoneId: ZoneNodeType['id'] | null
-  svgRef: React.RefObject<SVGSVGElement | null>
-  viewBox: { minX: number; minY: number; width: number; height: number }
-  zonePolygons: ZonePolygonEntry[]
-}) {
-  const [editingZoneId, setEditingZoneId] = useState<ZoneNodeType['id'] | null>(null)
-
-  // Listen for edit-label events (from 2D label click or external triggers)
-  useEffect(() => {
-    const handler = (event: { zoneId: string }) => {
-      setEditingZoneId(event.zoneId as ZoneNodeType['id'])
-    }
-    emitter.on('zone:edit-label' as any, handler as any)
-    return () => {
-      emitter.off('zone:edit-label' as any, handler as any)
-    }
-  }, [])
-
-  // Clear editing when selection changes away
-  useEffect(() => {
-    if (editingZoneId && selectedZoneId !== editingZoneId) {
-      setEditingZoneId(null)
-    }
-  }, [selectedZoneId, editingZoneId])
-
-  return (
-    <>
-      {zonePolygons.map(({ zone, polygon }) => {
-        if (polygon.length < 3) return null
-        const rawCentroid = polygonCentroid(polygon)
-        const centroid = toSvgPoint(rawCentroid)
-        const isEditing = editingZoneId === zone.id
-
-        if (isEditing) {
-          return (
-            <FloorplanZoneLabelInput
-              centroid={centroid}
-              key={zone.id}
-              onDone={() => setEditingZoneId(null)}
-              svgRef={svgRef}
-              viewBox={viewBox}
-              zone={zone}
-            />
-          )
-        }
-
-        return (
-          <FloorplanZoneLabel
-            centroid={centroid}
-            key={zone.id}
-            onHoverChange={onLabelHoverChange}
-            onLabelClick={onZoneLabelClick}
-            zone={zone}
-          />
-        )
-      })}
-    </>
-  )
-})
-
-const FloorplanWallEndpointLayer = memo(function FloorplanWallEndpointLayer({
-  endpointHandles,
-  hoveredEndpointId,
-  onWallEndpointPointerDown,
-  onEndpointHoverChange,
-  palette,
-}: {
-  endpointHandles: Array<{
-    wall: WallNode
-    endpoint: WallEndpoint
-    point: WallPlanPoint
-    isSelected: boolean
-    isActive: boolean
-  }>
-  onWallEndpointPointerDown: (
-    wall: WallNode,
-    endpoint: WallEndpoint,
-    event: ReactPointerEvent<SVGCircleElement>,
-  ) => void
-  hoveredEndpointId: string | null
-  onEndpointHoverChange: (endpointId: string | null) => void
-  palette: FloorplanPalette
-}) {
-  return (
-    <>
-      {endpointHandles.map(({ wall, endpoint, point, isSelected, isActive }) => {
-        const endpointId = `${wall.id}:${endpoint}`
-        const isHovered = hoveredEndpointId === endpointId
-        const stroke =
-          isSelected || isActive ? palette.endpointHandleActiveStroke : palette.endpointHandleStroke
-        const hoverStroke =
-          isSelected || isActive
-            ? palette.endpointHandleActiveStroke
-            : palette.endpointHandleHoverStroke
-        const outerRadius = isActive ? 0.18 : isSelected ? 0.16 : 0.14
-        const svgPoint = toSvgPlanPoint(point)
-
-        return (
-          <g
-            key={endpointId}
-            onClick={(event) => {
-              event.stopPropagation()
-            }}
-            onPointerEnter={() => onEndpointHoverChange(endpointId)}
-            onPointerLeave={() => onEndpointHoverChange(null)}
-          >
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill="none"
-              pointerEvents="none"
-              r={outerRadius}
-              stroke={hoverStroke}
-              strokeOpacity={isActive ? 0.24 : 0.16}
-              strokeWidth={FLOORPLAN_ENDPOINT_HOVER_GLOW_STROKE_WIDTH}
-              style={{
-                opacity: isHovered ? 1 : 0,
-                transition: FLOORPLAN_HOVER_TRANSITION,
-              }}
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill="none"
-              pointerEvents="none"
-              r={outerRadius}
-              stroke={hoverStroke}
-              strokeOpacity={isActive ? 0.72 : 0.52}
-              strokeWidth={FLOORPLAN_ENDPOINT_HOVER_RING_STROKE_WIDTH}
-              style={{
-                opacity: isHovered ? 1 : 0,
-                transition: FLOORPLAN_HOVER_TRANSITION,
-              }}
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill={isActive ? palette.endpointHandleActiveFill : palette.endpointHandleFill}
-              fillOpacity={0.96}
-              pointerEvents="none"
-              r={outerRadius}
-              stroke={stroke}
-              strokeWidth="0.05"
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill={stroke}
-              pointerEvents="none"
-              r={isActive ? 0.08 : 0.06}
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill="transparent"
-              onPointerDown={(event) => onWallEndpointPointerDown(wall, endpoint, event)}
-              pointerEvents="all"
-              r={outerRadius}
-              stroke="transparent"
-              strokeWidth={FLOORPLAN_ENDPOINT_HIT_STROKE_WIDTH}
-              style={{ cursor: EDITOR_CURSOR }}
-              vectorEffect="non-scaling-stroke"
-            />
-          </g>
-        )
-      })}
-    </>
-  )
-})
-
-const FloorplanFenceEndpointLayer = memo(function FloorplanFenceEndpointLayer({
-  endpointHandles,
-  hoveredEndpointId,
-  onEndpointHoverChange,
-  onFenceEndpointPointerDown,
-  palette,
-}: {
-  endpointHandles: Array<{
-    fence: FenceNode
-    endpoint: WallEndpoint
-    point: WallPlanPoint
-    isActive: boolean
-    isSelected: boolean
-  }>
-  hoveredEndpointId: string | null
-  onEndpointHoverChange: (endpointId: string | null) => void
-  onFenceEndpointPointerDown: (
-    fence: FenceNode,
-    endpoint: WallEndpoint,
-    event: ReactPointerEvent<SVGCircleElement>,
-  ) => void
-  palette: FloorplanPalette
-}) {
-  return (
-    <>
-      {endpointHandles.map(({ fence, endpoint, point, isSelected, isActive }) => {
-        const endpointId = `${fence.id}:${endpoint}`
-        const isHovered = hoveredEndpointId === endpointId
-        const stroke =
-          isSelected || isActive ? palette.endpointHandleActiveStroke : palette.endpointHandleStroke
-        const hoverStroke =
-          isSelected || isActive
-            ? palette.endpointHandleActiveStroke
-            : palette.endpointHandleHoverStroke
-        const outerRadius = isActive ? 0.18 : isSelected ? 0.16 : 0.14
-        const svgPoint = toSvgPlanPoint(point)
-
-        return (
-          <g
-            key={endpointId}
-            onClick={(event) => {
-              event.stopPropagation()
-            }}
-            onPointerEnter={() => onEndpointHoverChange(endpointId)}
-            onPointerLeave={() => onEndpointHoverChange(null)}
-          >
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill="none"
-              pointerEvents="none"
-              r={outerRadius}
-              stroke={hoverStroke}
-              strokeOpacity={isActive ? 0.24 : 0.16}
-              strokeWidth={FLOORPLAN_ENDPOINT_HOVER_GLOW_STROKE_WIDTH}
-              style={{
-                opacity: isHovered ? 1 : 0,
-                transition: FLOORPLAN_HOVER_TRANSITION,
-              }}
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill="none"
-              pointerEvents="none"
-              r={outerRadius}
-              stroke={hoverStroke}
-              strokeOpacity={isActive ? 0.72 : 0.52}
-              strokeWidth={FLOORPLAN_ENDPOINT_HOVER_RING_STROKE_WIDTH}
-              style={{
-                opacity: isHovered ? 1 : 0,
-                transition: FLOORPLAN_HOVER_TRANSITION,
-              }}
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill={isActive ? palette.endpointHandleActiveFill : palette.endpointHandleFill}
-              fillOpacity={0.96}
-              pointerEvents="none"
-              r={outerRadius}
-              stroke={stroke}
-              strokeWidth="0.05"
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill={stroke}
-              pointerEvents="none"
-              r={isActive ? 0.08 : 0.06}
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill="transparent"
-              onPointerDown={(event) => onFenceEndpointPointerDown(fence, endpoint, event)}
-              pointerEvents="all"
-              r={outerRadius}
-              stroke="transparent"
-              strokeWidth={FLOORPLAN_ENDPOINT_HIT_STROKE_WIDTH}
-              style={{ cursor: EDITOR_CURSOR }}
-              vectorEffect="non-scaling-stroke"
-            />
-          </g>
-        )
-      })}
-    </>
-  )
-})
-
-const FloorplanWallCurveHandleLayer = memo(function FloorplanWallCurveHandleLayer({
-  curveHandles,
-  hoveredHandleId,
-  onHandleHoverChange,
-  onWallCurvePointerDown,
-  palette,
-}: {
-  curveHandles: Array<{
-    wall: WallNode
-    point: WallPlanPoint
-    isActive: boolean
-  }>
-  hoveredHandleId: string | null
-  onHandleHoverChange: (handleId: string | null) => void
-  onWallCurvePointerDown: (wall: WallNode, event: ReactPointerEvent<SVGCircleElement>) => void
-  palette: FloorplanPalette
-}) {
-  return (
-    <>
-      {curveHandles.map(({ wall, point, isActive }) => {
-        const handleId = `curve:${wall.id}`
-        const isHovered = hoveredHandleId === handleId
-        const stroke = palette.curveHandleStroke
-        const hoverStroke = palette.curveHandleHoverStroke
-        const svgPoint = toSvgPlanPoint(point)
-        const radius = isActive ? 0.16 : 0.14
-
-        return (
-          <g
-            key={handleId}
-            onClick={(event) => {
-              event.stopPropagation()
-            }}
-            onPointerEnter={() => onHandleHoverChange(handleId)}
-            onPointerLeave={() => onHandleHoverChange(null)}
-          >
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill="none"
-              pointerEvents="none"
-              r={radius}
-              stroke={hoverStroke}
-              strokeOpacity={isActive ? 0.24 : 0.16}
-              strokeWidth={FLOORPLAN_ENDPOINT_HOVER_GLOW_STROKE_WIDTH}
-              style={{
-                opacity: isHovered ? 1 : 0,
-                transition: FLOORPLAN_HOVER_TRANSITION,
-              }}
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill={palette.curveHandleFill}
-              fillOpacity={0.96}
-              pointerEvents="none"
-              r={radius}
-              stroke={stroke}
-              strokeWidth="0.05"
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill={stroke}
-              pointerEvents="none"
-              r={0.05}
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill="transparent"
-              onPointerDown={(event) => onWallCurvePointerDown(wall, event)}
-              pointerEvents="all"
-              r={radius}
-              stroke="transparent"
-              strokeWidth={FLOORPLAN_ENDPOINT_HIT_STROKE_WIDTH}
-              style={{ cursor: EDITOR_CURSOR }}
-              vectorEffect="non-scaling-stroke"
-            />
-          </g>
-        )
-      })}
-    </>
-  )
-})
-
 const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
+  edgeHandles = [],
   hoveredHandleId,
+  midpointStyle = 'default',
   midpointHandles,
+  onEdgePointerDown,
   onHandleHoverChange,
   onMidpointPointerDown,
   onVertexDoubleClick,
   onVertexPointerDown,
   palette,
+  unitsPerPixel,
   vertexHandles,
 }: {
+  edgeHandles?: Array<{
+    nodeId: string
+    edgeIndex: number
+    start: WallPlanPoint
+    end: WallPlanPoint
+    isActive?: boolean
+  }>
   vertexHandles: Array<{
     nodeId: string
     vertexIndex: number
     point: WallPlanPoint
     isActive: boolean
   }>
+  midpointStyle?: 'default' | 'add'
   midpointHandles: Array<{
     nodeId: string
     edgeIndex: number
@@ -5199,15 +3600,97 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
     edgeIndex: number,
     event: ReactPointerEvent<SVGCircleElement>,
   ) => void
+  onEdgePointerDown?: (
+    nodeId: string,
+    edgeIndex: number,
+    event: ReactPointerEvent<SVGLineElement>,
+  ) => void
   palette: FloorplanPalette
+  unitsPerPixel: number
 }) {
   return (
     <>
+      {edgeHandles.map(({ nodeId, edgeIndex, start, end, isActive }) => {
+        const handleId = `${nodeId}:edge:${edgeIndex}`
+        const isHovered = hoveredHandleId === handleId
+        const startSvg = toSvgPlanPoint(start)
+        const endSvg = toSvgPlanPoint(end)
+        const visibleStroke = isActive ? palette.endpointHandleActiveStroke : palette.selectedStroke
+
+        return (
+          <g
+            key={handleId}
+            onClick={(event) => {
+              event.stopPropagation()
+            }}
+            onPointerEnter={() => onHandleHoverChange(handleId)}
+            onPointerLeave={() => onHandleHoverChange(null)}
+          >
+            <line
+              pointerEvents="none"
+              stroke={visibleStroke}
+              strokeLinecap="round"
+              strokeOpacity={0.18}
+              strokeWidth={FLOORPLAN_POLYGON_EDGE_HOVER_GLOW_STROKE_WIDTH_PX}
+              style={{
+                opacity: isHovered || isActive ? 1 : 0,
+                transition: FLOORPLAN_HOVER_TRANSITION,
+              }}
+              vectorEffect="non-scaling-stroke"
+              x1={startSvg.x}
+              x2={endSvg.x}
+              y1={startSvg.y}
+              y2={endSvg.y}
+            />
+            <line
+              pointerEvents="none"
+              stroke={visibleStroke}
+              strokeLinecap="round"
+              strokeOpacity={isActive ? 0.95 : 0.82}
+              strokeWidth={FLOORPLAN_POLYGON_EDGE_VISIBLE_STROKE_WIDTH_PX}
+              style={{
+                opacity: isHovered || isActive ? 1 : 0,
+                transition: FLOORPLAN_HOVER_TRANSITION,
+              }}
+              vectorEffect="non-scaling-stroke"
+              x1={startSvg.x}
+              x2={endSvg.x}
+              y1={startSvg.y}
+              y2={endSvg.y}
+            />
+            <line
+              onPointerDown={
+                onEdgePointerDown
+                  ? (event) => onEdgePointerDown(nodeId, edgeIndex, event)
+                  : undefined
+              }
+              pointerEvents="stroke"
+              stroke="transparent"
+              strokeLinecap="round"
+              strokeWidth={FLOORPLAN_POLYGON_EDGE_HIT_STROKE_WIDTH_PX}
+              style={{ cursor: EDITOR_CURSOR }}
+              vectorEffect="non-scaling-stroke"
+              x1={startSvg.x}
+              x2={endSvg.x}
+              y1={startSvg.y}
+              y2={endSvg.y}
+            />
+          </g>
+        )
+      })}
+
       {vertexHandles.map(({ nodeId, vertexIndex, point, isActive }) => {
         const handleId = `${nodeId}:vertex:${vertexIndex}`
         const isHovered = hoveredHandleId === handleId
         const stroke = isActive ? palette.endpointHandleActiveStroke : palette.endpointHandleStroke
-        const outerRadius = isActive ? 0.15 : 0.13
+        const outerRadius =
+          (isActive
+            ? FLOORPLAN_POLYGON_VERTEX_ACTIVE_RADIUS_PX
+            : FLOORPLAN_POLYGON_VERTEX_RADIUS_PX) * unitsPerPixel
+        const dotRadius =
+          (isActive
+            ? FLOORPLAN_POLYGON_VERTEX_ACTIVE_DOT_RADIUS_PX
+            : FLOORPLAN_POLYGON_VERTEX_DOT_RADIUS_PX) * unitsPerPixel
         const svgPoint = toSvgPlanPoint(point)
 
         return (
@@ -5250,7 +3733,7 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
               cy={svgPoint.y}
               fill={stroke}
               pointerEvents="none"
-              r={isActive ? 0.058 : 0.05}
+              r={dotRadius}
               vectorEffect="non-scaling-stroke"
             />
             <circle
@@ -5279,8 +3762,22 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
       {midpointHandles.map(({ nodeId, edgeIndex, point }) => {
         const handleId = `${nodeId}:midpoint:${edgeIndex}`
         const isHovered = hoveredHandleId === handleId
-        const stroke = isHovered ? palette.endpointHandleHoverStroke : palette.endpointHandleStroke
-        const radius = isHovered ? 0.092 : 0.08
+        const isAddHandle = midpointStyle === 'add'
+        const stroke = isAddHandle
+          ? '#111827'
+          : isHovered
+            ? palette.endpointHandleHoverStroke
+            : palette.endpointHandleStroke
+        const radius =
+          (isAddHandle
+            ? isHovered
+              ? FLOORPLAN_POLYGON_VERTEX_ACTIVE_RADIUS_PX
+              : FLOORPLAN_POLYGON_VERTEX_RADIUS_PX
+            : isHovered
+              ? FLOORPLAN_POLYGON_MIDPOINT_HOVER_RADIUS_PX
+              : FLOORPLAN_POLYGON_MIDPOINT_RADIUS_PX) * unitsPerPixel
+        const dotRadius = isAddHandle ? 0 : FLOORPLAN_POLYGON_MIDPOINT_DOT_RADIUS_PX * unitsPerPixel
+        const plusHalfLength = 3 * unitsPerPixel
         const svgPoint = toSvgPlanPoint(point)
 
         return (
@@ -5297,7 +3794,7 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
               cy={svgPoint.y}
               fill="none"
               pointerEvents="none"
-              r={radius + 0.03}
+              r={radius + 2 * unitsPerPixel}
               stroke={stroke}
               strokeOpacity={0.16}
               strokeWidth={FLOORPLAN_ENDPOINT_HOVER_RING_STROKE_WIDTH}
@@ -5310,24 +3807,51 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
             <circle
               cx={svgPoint.x}
               cy={svgPoint.y}
-              fill={palette.surface}
-              fillOpacity={0.94}
+              fill={isAddHandle ? '#ffffff' : palette.surface}
+              fillOpacity={isAddHandle ? 1 : 0.94}
               pointerEvents="none"
               r={radius}
               stroke={stroke}
               strokeOpacity={0.9}
-              strokeWidth="0.035"
+              strokeWidth={isAddHandle ? '1.4' : '0.035'}
               vectorEffect="non-scaling-stroke"
             />
-            <circle
-              cx={svgPoint.x}
-              cy={svgPoint.y}
-              fill={stroke}
-              fillOpacity={0.82}
-              pointerEvents="none"
-              r="0.028"
-              vectorEffect="non-scaling-stroke"
-            />
+            {isAddHandle ? (
+              <>
+                <line
+                  pointerEvents="none"
+                  stroke="#111827"
+                  strokeLinecap="round"
+                  strokeWidth="1.6"
+                  vectorEffect="non-scaling-stroke"
+                  x1={svgPoint.x - plusHalfLength}
+                  x2={svgPoint.x + plusHalfLength}
+                  y1={svgPoint.y}
+                  y2={svgPoint.y}
+                />
+                <line
+                  pointerEvents="none"
+                  stroke="#111827"
+                  strokeLinecap="round"
+                  strokeWidth="1.6"
+                  vectorEffect="non-scaling-stroke"
+                  x1={svgPoint.x}
+                  x2={svgPoint.x}
+                  y1={svgPoint.y - plusHalfLength}
+                  y2={svgPoint.y + plusHalfLength}
+                />
+              </>
+            ) : (
+              <circle
+                cx={svgPoint.x}
+                cy={svgPoint.y}
+                fill={stroke}
+                fillOpacity={0.82}
+                pointerEvents="none"
+                r={dotRadius}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
             <circle
               cx={svgPoint.x}
               cy={svgPoint.y}
@@ -5350,8 +3874,6 @@ const FloorplanPolygonHandleLayer = memo(function FloorplanPolygonHandleLayer({
 export function FloorplanPanel() {
   const viewportHostRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
-  const displayGuidesRef = useRef<GuideNode[]>([])
-  const allSelectableIdsRef = useRef<string[]>([])
   const floorplanSceneRef = useRef<SVGGElement>(null)
   const panStateRef = useRef<PanState | null>(null)
   const guideInteractionRef = useRef<GuideInteractionState | null>(null)
@@ -5360,8 +3882,6 @@ export function FloorplanPanel() {
   const wallEndpointDragRef = useRef<WallEndpointDragState | null>(null)
   const wallCurveDragRef = useRef<WallCurveDragState | null>(null)
   const siteBoundaryDraftRef = useRef<SiteBoundaryDraft | null>(null)
-  const slabBoundaryDraftRef = useRef<SlabBoundaryDraft | null>(null)
-  const zoneBoundaryDraftRef = useRef<ZoneBoundaryDraft | null>(null)
   const gestureScaleRef = useRef(1)
   const panelInteractionRef = useRef<PanelInteractionState | null>(null)
   const panelBoundsRef = useRef<ViewportBounds | null>(null)
@@ -5375,7 +3895,6 @@ export function FloorplanPanel() {
   const selectedIds = useViewer((state) => state.selection.selectedIds)
   const previewSelectedIds = useViewer((state) => state.previewSelectedIds)
   const setSelection = useViewer((state) => state.setSelection)
-  const setSelectionRef = useRef(setSelection)
   const setPreviewSelectedIds = useViewer((state) => state.setPreviewSelectedIds)
   const theme = useViewer((state) => state.theme)
   const unit = useViewer((state) => state.unit)
@@ -5396,11 +3915,14 @@ export function FloorplanPanel() {
   const setPhase = useEditor((state) => state.setPhase)
   const setMovingFenceEndpoint = useEditor((state) => state.setMovingFenceEndpoint)
   const setMovingNode = useEditor((state) => state.setMovingNode)
+  const setCurvingWall = useEditor((state) => state.setCurvingWall)
   const movingFenceEndpoint = useEditor((state) => state.movingFenceEndpoint)
   const structureLayer = useEditor((state) => state.structureLayer)
   const setStructureLayer = useEditor((state) => state.setStructureLayer)
   const setTool = useEditor((state) => state.setTool)
   const tool = useEditor((state) => state.tool)
+  const editingHole = useEditor((state) => state.editingHole)
+  const setEditingHole = useEditor((state) => state.setEditingHole)
   const deleteNode = useScene((state) => state.deleteNode)
   const updateNode = useScene((state) => state.updateNode)
   const {
@@ -5417,10 +3939,25 @@ export function FloorplanPanel() {
     roofs,
     site,
     slabs,
+    spawns,
     walls,
     zones,
   } = useFloorplanSceneData({ buildingId, levelId })
+  const elevators = useScene(
+    useShallow((state) => {
+      const building = currentBuildingId ? state.nodes[currentBuildingId] : null
+      if (!building || building.type !== 'building') {
+        return [] as ElevatorNode[]
+      }
+
+      return building.children.flatMap((childId) => {
+        const node = state.nodes[childId]
+        return node?.type === 'elevator' && node.visible !== false ? [node] : []
+      })
+    }),
+  )
   const buildingRotationDeg = (buildingRotationY * 180) / Math.PI
+  const floorplanSceneRotationDeg = FLOORPLAN_VIEW_ROTATION_DEG - buildingRotationDeg
 
   const [draftStart, setDraftStart] = useState<WallPlanPoint | null>(null)
   const [draftEnd, setDraftEnd] = useState<WallPlanPoint | null>(null)
@@ -5433,11 +3970,15 @@ export function FloorplanPanel() {
   const [zoneDraftPoints, setZoneDraftPoints] = useState<WallPlanPoint[]>([])
   const [siteBoundaryDraft, setSiteBoundaryDraft] = useState<SiteBoundaryDraft | null>(null)
   const [siteVertexDragState, setSiteVertexDragState] = useState<SiteVertexDragState | null>(null)
-  const [slabBoundaryDraft, setSlabBoundaryDraft] = useState<SlabBoundaryDraft | null>(null)
-  const [slabVertexDragState, setSlabVertexDragState] = useState<SlabVertexDragState | null>(null)
-  const [zoneBoundaryDraft, setZoneBoundaryDraft] = useState<ZoneBoundaryDraft | null>(null)
-  const [zoneVertexDragState, setZoneVertexDragState] = useState<ZoneVertexDragState | null>(null)
   const [guideTransformDraft, setGuideTransformDraft] = useState<GuideTransformDraft | null>(null)
+  const [referenceScaleDraft, setReferenceScaleDraft] = useState<ReferenceScaleDraft | null>(null)
+  const [pendingReferenceScale, setPendingReferenceScale] = useState<PendingReferenceScale | null>(
+    null,
+  )
+  const [referenceScaleValue, setReferenceScaleValue] = useState('1')
+  const [referenceScaleUnit, setReferenceScaleUnit] = useState<ReferenceScaleUnit>(
+    unit === 'imperial' ? 'feet' : 'meters',
+  )
   const [cursorPoint, setCursorPoint] = useState<WallPlanPoint | null>(null)
   const [floorplanCursorPosition, setFloorplanCursorPosition] = useState<SvgPoint | null>(null)
   const [wallEndpointDraft, setWallEndpointDraft] = useState<WallEndpointDraft | null>(null)
@@ -5448,16 +3989,28 @@ export function FloorplanPanel() {
   const [hoveredSlabId, setHoveredSlabId] = useState<SlabNode['id'] | null>(null)
   const [hoveredCeilingId, setHoveredCeilingId] = useState<CeilingNode['id'] | null>(null)
   const [hoveredItemId, setHoveredItemId] = useState<ItemNode['id'] | null>(null)
+  const [hoveredSpawnId, setHoveredSpawnId] = useState<SpawnNode['id'] | null>(null)
   const [hoveredStairId, setHoveredStairId] = useState<StairNode['id'] | null>(null)
+  const [hoveredElevatorId, setHoveredElevatorId] = useState<ElevatorNode['id'] | null>(null)
+  const [elevatorResizeDragState, setElevatorResizeDragState] =
+    useState<ElevatorResizeDragState | null>(null)
   const [hoveredZoneId, setHoveredZoneId] = useState<ZoneNodeType['id'] | null>(null)
   const [hoveredEndpointId, setHoveredEndpointId] = useState<string | null>(null)
   const [hoveredWallCurveHandleId, setHoveredWallCurveHandleId] = useState<string | null>(null)
   const [hoveredSiteHandleId, setHoveredSiteHandleId] = useState<string | null>(null)
   const [hoveredSlabHandleId, setHoveredSlabHandleId] = useState<string | null>(null)
+  const [hoveredCeilingHandleId, setHoveredCeilingHandleId] = useState<string | null>(null)
   const [hoveredZoneHandleId, setHoveredZoneHandleId] = useState<string | null>(null)
   const [hoveredGuideCorner, setHoveredGuideCorner] = useState<GuideCorner | null>(null)
   const floorplanSelectionTool = useEditor((s) => s.floorplanSelectionTool)
   const setFloorplanSelectionTool = useEditor((s) => s.setFloorplanSelectionTool)
+  const showReferenceFloor = useEditor((s) => s.showReferenceFloor)
+  const referenceFloorOffset = useEditor((s) => s.referenceFloorOffset)
+  const referenceFloorOpacity = useEditor((s) => s.referenceFloorOpacity)
+  const guideUi = useEditor((s) => s.guideUi)
+  const setGuideLocked = useEditor((s) => s.setGuideLocked)
+  const setGuideScaleReferenceVisible = useEditor((s) => s.setGuideScaleReferenceVisible)
+  const clearGuideUi = useEditor((s) => s.clearGuideUi)
   const [floorplanMarqueeState, setFloorplanMarqueeState] = useState<FloorplanMarqueeState | null>(
     null,
   )
@@ -5465,6 +4018,52 @@ export function FloorplanPanel() {
   const [rotationModifierPressed, setRotationModifierPressed] = useState(false)
   const [movingFloorplanNodeRevision, setMovingFloorplanNodeRevision] = useState(0)
   const movingFloorplanNodeRefreshFrameRef = useRef<number | null>(null)
+  const elevatorIds = useMemo(() => elevators.map((elevator) => elevator.id), [elevators])
+  const elevatorRuntimeKey = useInteractive(
+    useCallback(
+      (state) =>
+        elevatorIds
+          .map((elevatorId) => {
+            const runtime = state.elevators[elevatorId]
+            if (!runtime) {
+              return `${elevatorId}:`
+            }
+
+            return [
+              elevatorId,
+              runtime.currentLevelId ?? '',
+              runtime.targetLevelId ?? '',
+              runtime.phase,
+              runtime.queue.join(','),
+            ].join(':')
+          })
+          .join('|'),
+      [elevatorIds],
+    ),
+  )
+  const elevatorLiveOverrideKey = useLiveNodeOverrides(
+    useCallback(
+      (state) =>
+        elevatorIds
+          .map((elevatorId) => {
+            const overrides = state.overrides.get(elevatorId)
+            if (!overrides) {
+              return `${elevatorId}:`
+            }
+
+            return [
+              elevatorId,
+              overrides.width ?? '',
+              overrides.depth ?? '',
+              overrides.shaftWidth ?? '',
+              overrides.shaftDepth ?? '',
+              overrides.shaftWallThickness ?? '',
+            ].join(':')
+          })
+          .join('|'),
+      [elevatorIds],
+    ),
+  )
   const [stairBuildPreviewPoint, setStairBuildPreviewPoint] = useState<WallPlanPoint | null>(null)
   const [stairBuildPreviewRotation, setStairBuildPreviewRotation] = useState(0)
   const [isPanning, setIsPanning] = useState(false)
@@ -5585,14 +4184,33 @@ export function FloorplanPanel() {
         : guide,
     )
   }, [guideTransformDraft, visibleGuides])
+  const isGuideTraceVisible = displayGuides.some((guide) => guide.opacity > 0 && guide.scale > 0)
   const selectedGuideId =
     selectedReferenceId && guideById.has(selectedReferenceId as GuideNode['id'])
       ? (selectedReferenceId as GuideNode['id'])
       : null
   const selectedGuide = useMemo(
-    () => displayGuides.find((guide) => guide.id === selectedGuideId) ?? null,
-    [displayGuides, selectedGuideId],
+    () =>
+      displayGuides.find((guide) => guide.id === selectedGuideId) ??
+      (selectedGuideId ? (guideById.get(selectedGuideId) ?? null) : null),
+    [displayGuides, guideById, selectedGuideId],
   )
+  const calibratedMeasurementGuide = useMemo(() => {
+    if (
+      selectedGuide?.scaleReference &&
+      selectedGuide.scaleReference.metersPerUnit > 0 &&
+      selectedGuide.visible !== false
+    ) {
+      return selectedGuide
+    }
+
+    return (
+      visibleGuides.find(
+        (guide) => guide.scaleReference && guide.scaleReference.metersPerUnit > 0,
+      ) ?? null
+    )
+  }, [selectedGuide, visibleGuides])
+  const calibratedMetersPerUnit = calibratedMeasurementGuide?.scaleReference?.metersPerUnit ?? null
   const selectedGuideResolvedUrl = useResolvedAssetUrl(selectedGuide?.url ?? '')
   const selectedGuideDimensions = useGuideImageDimensions(selectedGuideResolvedUrl)
   const activeGuideInteractionGuideId = guideTransformDraft
@@ -5668,239 +4286,29 @@ export function FloorplanPanel() {
 
     return hasPreviewWalls ? nextFloorplanWallById : floorplanWallById
   }, [displayWallById, floorplanWallById, wallCurveDraft, wallEndpointDraft])
-  const floorplanFenceEntries = useMemo(
-    () =>
-      fences.flatMap((fence) => {
-        const live = useLiveTransforms.getState().get(fence.id)
-        const fenceCenterX = (fence.start[0] + fence.end[0]) / 2
-        const fenceCenterZ = (fence.start[1] + fence.end[1]) / 2
-        const displayFence = live
-          ? {
-              ...fence,
-              start: [
-                fence.start[0] + (live.position[0] - fenceCenterX),
-                fence.start[1] + (live.position[2] - fenceCenterZ),
-              ] as typeof fence.start,
-              end: [
-                fence.end[0] + (live.position[0] - fenceCenterX),
-                fence.end[1] + (live.position[2] - fenceCenterZ),
-              ] as typeof fence.end,
-            }
-          : fence
-        const centerline = isCurvedWall(displayFence)
-          ? sampleWallCenterline(displayFence, 24)
-          : [
-              { x: displayFence.start[0], y: displayFence.start[1] },
-              { x: displayFence.end[0], y: displayFence.end[1] },
-            ]
-        const path = buildSvgPolylinePath(centerline)
-        if (!path) {
-          return []
-        }
+  // Fence is fully registry-driven (`def.floorplan` + `buildFenceFloorplan`).
+  // The legacy entry list is permanently empty; kept as a typed stable
+  // reference so downstream prop sites stay typed without each having to
+  // declare its own `[]`.
+  const floorplanFenceEntries = useMemo<FloorplanFenceEntry[]>(() => [], [])
+  // Wall is fully registry-driven. Empty stable arrays for the legacy
+  // entry lists; consumers' map / iteration paths become no-ops.
+  const wallPolygons = useMemo<WallPolygonEntry[]>(() => [], [])
+  const displayWallPolygons = useMemo<WallPolygonEntry[]>(() => [], [])
 
-        const markerFrames = getFloorplanFenceMarkerTs(displayFence).map((t) => {
-          const frame = getWallCurveFrameAt(displayFence, t)
-
-          return {
-            angleDeg: (Math.atan2(frame.tangent.y, frame.tangent.x) * 180) / Math.PI,
-            point: frame.point,
-          }
-        })
-
-        return [{ fence: displayFence, centerline, markerFrames, path }]
-      }),
-    [fences, movingFloorplanNodeRevision],
-  )
-  const wallPolygons = useMemo(
-    () =>
-      walls.map((wall) => {
-        const floorplanWall = floorplanWallById.get(wall.id) ?? getFloorplanWall(wall)
-        const polygon = getWallPlanFootprint(floorplanWall, wallMiterData)
-        return {
-          points: formatPolygonPoints(polygon),
-          wall,
-          polygon,
-        }
-      }),
-    [floorplanWallById, wallMiterData, walls],
-  )
-  const displayWallPolygons = useMemo(() => {
-    if (!(wallEndpointDraft || wallCurveDraft)) {
-      return wallPolygons
-    }
-
-    const previewWalls = new Map<WallNode['id'], WallNode>()
-
-    if (wallEndpointDraft) {
-      for (const draftUpdate of getWallEndpointDraftUpdates(wallEndpointDraft)) {
-        const previewWall = displayWallById.get(draftUpdate.id)
-        if (previewWall) {
-          previewWalls.set(previewWall.id, previewWall)
-        }
-      }
-    }
-
-    if (wallCurveDraft) {
-      const previewWall = displayWallById.get(wallCurveDraft.wallId)
-      if (previewWall) {
-        previewWalls.set(previewWall.id, previewWall)
-      }
-    }
-
-    if (previewWalls.size === 0) {
-      return wallPolygons
-    }
-
-    return wallPolygons.map((entry) =>
-      (() => {
-        const previewWall = previewWalls.get(entry.wall.id)
-        if (!previewWall) {
-          return entry
-        }
-
-        const previewPolygon = getWallPlanFootprint(
-          getFloorplanWall(previewWall),
-          EMPTY_WALL_MITER_DATA,
-        )
-
-        return {
-          wall: previewWall,
-          polygon: previewPolygon,
-          points: formatPolygonPoints(previewPolygon),
-        }
-      })(),
-    )
-  }, [displayWallById, wallCurveDraft, wallEndpointDraft, wallPolygons])
-
-  const openingsPolygons = useMemo(
-    () =>
-      openings.flatMap((opening) => {
-        const wall = displayFloorplanWallById.get(opening.parentId as WallNode['id'])
-        if (!wall) return []
-        const live = useLiveTransforms.getState().get(opening.id)
-        const displayOpening =
-          live &&
-          (movingNode?.type === 'door' || movingNode?.type === 'window') &&
-          movingNode.id === opening.id
-            ? {
-                ...opening,
-                position: [
-                  live.position[0],
-                  opening.position[1],
-                  live.position[2],
-                ] as typeof opening.position,
-                rotation: [
-                  opening.rotation[0],
-                  live.rotation,
-                  opening.rotation[2],
-                ] as typeof opening.rotation,
-              }
-            : opening
-        const polygon = getOpeningFootprint(wall, displayOpening)
-        return [
-          {
-            opening: displayOpening,
-            points: formatPolygonPoints(polygon),
-            polygon,
-          },
-        ]
-      }),
-    [displayFloorplanWallById, movingFloorplanNodeRevision, movingNode, openings],
-  )
-  const slabPolygons = useMemo(
-    () =>
-      slabs.flatMap((slab) => {
-        const polygon = toFloorplanPolygon(slab.polygon)
-        if (polygon.length < 3) {
-          return []
-        }
-
-        const holes = (slab.holes ?? [])
-          .map((hole) => toFloorplanPolygon(hole))
-          .filter((hole) => hole.length >= 3)
-
-        return [
-          {
-            slab,
-            polygon,
-            holes,
-            path: formatPolygonPath(polygon, holes),
-          },
-        ]
-      }),
-    [slabs],
-  )
-  const displaySlabPolygons = useMemo(() => {
-    if (!slabBoundaryDraft) {
-      return slabPolygons
-    }
-
-    return slabPolygons.map((entry) =>
-      entry.slab.id === slabBoundaryDraft.slabId
-        ? {
-            ...entry,
-            polygon: slabBoundaryDraft.polygon.map(toPoint2D),
-            path: formatPolygonPath(slabBoundaryDraft.polygon.map(toPoint2D), entry.holes),
-          }
-        : entry,
-    )
-  }, [slabBoundaryDraft, slabPolygons])
-  const ceilingPolygons = useMemo(
-    () =>
-      ceilings.flatMap((ceiling) => {
-        const polygon = toFloorplanPolygon(ceiling.polygon)
-        if (polygon.length < 3) {
-          return []
-        }
-
-        const holes = (ceiling.holes ?? [])
-          .map((hole) => toFloorplanPolygon(hole))
-          .filter((hole) => hole.length >= 3)
-
-        return [
-          {
-            ceiling,
-            polygon,
-            holes,
-            path: formatPolygonPath(polygon, holes),
-          },
-        ]
-      }),
-    [ceilings],
-  )
-  const zonePolygons = useMemo(
-    () =>
-      zones.flatMap((zone) => {
-        const polygon = toFloorplanPolygon(zone.polygon)
-        if (polygon.length < 3) {
-          return []
-        }
-
-        return [
-          {
-            zone,
-            polygon,
-            points: formatPolygonPoints(polygon),
-          },
-        ]
-      }),
-    [zones],
-  )
-  const displayZonePolygons = useMemo(() => {
-    if (!zoneBoundaryDraft) {
-      return zonePolygons
-    }
-
-    return zonePolygons.map((entry) =>
-      entry.zone.id === zoneBoundaryDraft.zoneId
-        ? {
-            ...entry,
-            polygon: zoneBoundaryDraft.polygon.map(toPoint2D),
-            points: formatPolygonPoints(zoneBoundaryDraft.polygon.map(toPoint2D)),
-          }
-        : entry,
-    )
-  }, [zoneBoundaryDraft, zonePolygons])
+  // Doors + windows fully registry-driven via `def.floorplan`.
+  const openingsPolygons = useMemo<OpeningPolygonEntry[]>(() => [], [])
+  // Slab + ceiling fully registry-driven via `def.floorplan`. Same
+  // empty-stable-array pattern.
+  const slabPolygons = useMemo<SlabPolygonEntry[]>(() => [], [])
+  const displaySlabPolygons = useMemo<SlabPolygonEntry[]>(() => [], [])
+  const ceilingPolygons = useMemo<CeilingPolygonEntry[]>(() => [], [])
+  const displayCeilingPolygons = useMemo<CeilingPolygonEntry[]>(() => [], [])
+  // Zone fully registry-driven via `def.floorplan`.
+  const zonePolygons = useMemo<ZonePolygonEntry[]>(() => [], [])
+  const displayZonePolygons = useMemo<ZonePolygonEntry[]>(() => [], [])
+  // Column fully registry-driven via `def.floorplan`.
+  const floorplanColumnEntries = useMemo<FloorplanColumnEntry[]>(() => [], [])
   const levelDescendantNodeById = useMemo(
     () => new Map(levelDescendantNodes.map((node) => [node.id, node] as const)),
     [levelDescendantNodes],
@@ -5923,11 +4331,176 @@ export function FloorplanPanel() {
       ),
     [levelDescendantNodes],
   )
-  const floorplanItemEntries = useMemo(() => {
-    const transformCache = new Map<string, SharedFloorplanNodeTransform | null>()
+  // Spawn + item fully registry-driven.
+  const floorplanSpawnEntries = useMemo<FloorplanSpawnEntry[]>(() => [], [])
+  const floorplanItemEntries = useMemo<FloorplanItemEntry[]>(() => [], [])
+  // Elevator fully registry-driven via `def.floorplan`.
+  const floorplanElevatorEntries = useMemo<FloorplanElevatorEntry[]>(() => [], [])
+  const referenceFloorLevel = useMemo(() => {
+    if (!(showReferenceFloor && levelNode)) {
+      return null
+    }
 
-    return floorplanItems.flatMap((item) => {
-      const entry = buildFloorplanItemEntry(item, levelDescendantNodeById, transformCache)
+    const lowerLevels = floorplanLevels
+      .filter((floorLevel) => floorLevel.id !== levelNode.id && floorLevel.level < levelNode.level)
+      .sort((a, b) => b.level - a.level)
+
+    return lowerLevels[referenceFloorOffset - 1] ?? lowerLevels[0] ?? null
+  }, [floorplanLevels, levelNode, referenceFloorOffset, showReferenceFloor])
+  const referenceFloorDescendants = useScene(
+    useShallow((state) => {
+      if (!referenceFloorLevel) {
+        return [] as AnyNode[]
+      }
+
+      return collectLevelDescendants(
+        referenceFloorLevel,
+        state.nodes as Record<string, AnyNode>,
+      ).filter((node) => node.visible !== false)
+    }),
+  )
+  const referenceFloorData = useMemo<ReferenceFloorData | null>(() => {
+    if (!referenceFloorLevel) {
+      return null
+    }
+
+    const children = referenceFloorDescendants.filter(
+      (node) => node.parentId === referenceFloorLevel.id,
+    )
+    const referenceWalls = children.filter((node): node is WallNode => node.type === 'wall')
+    const referenceFences = children.filter((node): node is FenceNode => node.type === 'fence')
+    const referenceColumns = children.filter((node): node is ColumnNode => node.type === 'column')
+    const referenceSlabs = children.filter((node): node is SlabNode => node.type === 'slab')
+    const referenceCeilings = children.filter(
+      (node): node is CeilingNode => node.type === 'ceiling',
+    )
+    const referenceDescendants = referenceFloorDescendants
+    const referenceDescendantById = new Map(referenceDescendants.map((node) => [node.id, node]))
+
+    const referenceFloorplanWalls = referenceWalls.map(getFloorplanWall)
+    const referenceWallMiterData = calculateLevelMiters(referenceFloorplanWalls)
+    const referenceFloorplanWallById = new Map(
+      referenceFloorplanWalls.map((wall) => [wall.id, wall] as const),
+    )
+
+    const wallPolygons = referenceWalls.map((wall) => {
+      const floorplanWall = referenceFloorplanWallById.get(wall.id) ?? getFloorplanWall(wall)
+      const polygon = getWallPlanFootprint(floorplanWall, referenceWallMiterData)
+
+      return {
+        points: formatPolygonPoints(polygon),
+        polygon,
+        wall,
+      }
+    })
+
+    const openingPolygons = referenceDescendants.flatMap((node) => {
+      if (!(node.type === 'door' || node.type === 'window')) {
+        return []
+      }
+
+      const wall = referenceFloorplanWallById.get(node.parentId as WallNode['id'])
+      if (!wall) {
+        return []
+      }
+
+      const polygon = getOpeningFootprint(wall, node)
+      return [
+        {
+          opening: node,
+          points: formatPolygonPoints(polygon),
+          polygon,
+        },
+      ]
+    })
+
+    const slabPolygons = referenceSlabs.flatMap((slab) => {
+      const polygon = toFloorplanPolygon(slab.polygon)
+      if (polygon.length < 3) {
+        return []
+      }
+
+      const holes = (slab.holes ?? [])
+        .map((hole) => toFloorplanPolygon(hole))
+        .filter((hole) => hole.length >= 3)
+      const visualPolygon = toFloorplanPolygon(getRenderableSlabPolygon(slab))
+      const visualHoles = holes
+
+      return [
+        {
+          slab,
+          polygon,
+          holes,
+          visualPolygon,
+          visualHoles,
+          path: formatPolygonPath(visualPolygon, visualHoles),
+        },
+      ]
+    })
+
+    const ceilingPolygons = referenceCeilings.flatMap((ceiling) => {
+      const polygon = toFloorplanPolygon(ceiling.polygon)
+      if (polygon.length < 3) {
+        return []
+      }
+
+      const holes = (ceiling.holes ?? [])
+        .map((hole) => toFloorplanPolygon(hole))
+        .filter((hole) => hole.length >= 3)
+
+      return [
+        {
+          ceiling,
+          polygon,
+          holes,
+          path: formatPolygonPath(polygon, holes),
+        },
+      ]
+    })
+
+    const fenceEntries = referenceFences.flatMap((fence) => {
+      const centerline = isCurvedWall(fence)
+        ? sampleWallCenterline(fence, 24)
+        : [
+            { x: fence.start[0], y: fence.start[1] },
+            { x: fence.end[0], y: fence.end[1] },
+          ]
+      const path = buildSvgPolylinePath(centerline)
+      if (!path) {
+        return []
+      }
+
+      return [{ fence, centerline, markerFrames: [], path }]
+    })
+
+    const columnEntries = referenceColumns.flatMap((column) => {
+      const polygon = getColumnPlanFootprint(column)
+      if (polygon.length < 3) {
+        return []
+      }
+
+      return [
+        {
+          column,
+          points: formatPolygonPoints(polygon),
+          polygon,
+        },
+      ]
+    })
+
+    const transformCache = new Map<string, SharedFloorplanNodeTransform | null>()
+    const itemEntries = referenceDescendants.flatMap((node) => {
+      if (
+        !(
+          node.type === 'item' &&
+          node.asset.category !== 'door' &&
+          node.asset.category !== 'window'
+        )
+      ) {
+        return []
+      }
+
+      const entry = buildFloorplanItemEntry(node, referenceDescendantById, transformCache)
       if (!entry) {
         return []
       }
@@ -5946,473 +4519,43 @@ export function FloorplanPanel() {
         },
       ]
     })
-  }, [cursorPoint, floorplanItems, levelDescendantNodeById, movingFloorplanNodeRevision])
-  const hasPendingItemMeshFootprints = floorplanItemEntries.some((entry) => !entry.usesRealMesh)
-  const floorplanStairEntries = useMemo(
-    () =>
-      floorplanStairs.flatMap((stair) => {
-        const displayStair =
-          movingNode?.type === 'stair' && movingNode.id === stair.id
-            ? (() => {
-                const live = useLiveTransforms.getState().get(stair.id)
-                const liveX = cursorPoint?.[0] ?? live?.position[0] ?? stair.position[0]
-                const liveZ = cursorPoint?.[1] ?? live?.position[2] ?? stair.position[2]
-                const liveRotation = live?.rotation ?? stair.rotation
 
-                return {
-                  ...stair,
-                  position: [liveX, stair.position[1], liveZ] as StairNode['position'],
-                  rotation: liveRotation,
-                }
-              })()
-            : stair
-        const segments = (displayStair.children ?? [])
-          .map((childId) => levelDescendantNodeById.get(childId as AnyNodeId))
-          .filter(
-            (node): node is StairSegmentNode =>
-              node?.type === 'stair-segment' && node.visible !== false,
-          )
-        const entry = buildSharedFloorplanStairEntry(displayStair, segments)
-        if (!entry) {
-          return []
-        }
-        const hitPolygons =
-          (displayStair.stairType ?? 'straight') === 'straight'
-            ? entry.segments.map((segmentEntry) => segmentEntry.polygon)
-            : [getFloorplanCurvedStairHitPolygon(displayStair)]
-
-        return [
-          {
-            ...entry,
-            hitPolygons,
-            segments: entry.segments.map((segmentEntry) => ({
-              ...segmentEntry,
-              innerPoints: formatPolygonPoints(segmentEntry.innerPolygon),
-              points: formatPolygonPoints(segmentEntry.polygon),
-              treadBars: segmentEntry.treadBars.map((polygon) => ({
-                points: formatPolygonPoints(polygon),
-                polygon,
-              })),
-            })),
-          },
-        ]
-      }),
-    [
-      cursorPoint,
-      floorplanStairs,
-      levelDescendantNodeById,
-      movingFloorplanNodeRevision,
-      movingNode,
-    ],
-  )
-  const floorplanRoofEntries = useMemo(
-    () =>
-      roofs.flatMap((roof) => {
-        const liveRoofTransform =
-          movingNode?.type === 'roof' && movingNode.id === roof.id
-            ? useLiveTransforms.getState().get(roof.id)
-            : null
-        const liveRoofPosition = liveRoofTransform
-          ? worldToBuildingLocalPlanPoint(
-              liveRoofTransform.position,
-              buildingPosition,
-              buildingRotationY,
-            )
-          : null
-        const displayRoof = liveRoofTransform
-          ? {
-              ...roof,
-              position: [
-                liveRoofPosition?.x ?? roof.position[0],
-                roof.position[1],
-                liveRoofPosition?.y ?? roof.position[2],
-              ] as RoofNode['position'],
-              rotation: liveRoofTransform.rotation,
-            }
-          : roof
-        const segments = (displayRoof.children ?? [])
-          .map((childId) => levelDescendantNodeById.get(childId as AnyNodeId))
-          .filter(
-            (node): node is RoofSegmentNode =>
-              node?.type === 'roof-segment' && node.visible !== false,
-          )
-          .flatMap((segment) => {
-            const liveSegmentTransform =
-              movingNode?.type === 'roof-segment' && movingNode.id === segment.id
-                ? useLiveTransforms.getState().get(segment.id)
-                : null
-            const worldPositionOverride = liveSegmentTransform
-              ? worldToBuildingLocalPlanPoint(
-                  liveSegmentTransform.position,
-                  buildingPosition,
-                  buildingRotationY,
-                )
-              : undefined
-            const polygon = getRoofSegmentPolygon(displayRoof, segment, {
-              localRotation: liveSegmentTransform?.rotation,
-              worldPositionOverride,
-            })
-
-            if (polygon.length < 3) {
-              return []
-            }
-
-            return [
-              {
-                segment,
-                polygon,
-                points: formatPolygonPoints(polygon),
-                ridgeLine: getRoofSegmentRidgeLine(displayRoof, segment, {
-                  localRotation: liveSegmentTransform?.rotation,
-                  worldPositionOverride,
-                }),
-              },
-            ]
-          })
-
-        if (segments.length === 0) {
-          return []
-        }
-
-        return [
-          {
-            roof: displayRoof,
-            center: { x: displayRoof.position[0], y: displayRoof.position[2] },
-            segments,
-          },
-        ]
-      }),
-    [
-      buildingPosition,
-      buildingRotationY,
-      levelDescendantNodeById,
-      movingFloorplanNodeRevision,
-      movingNode,
-      roofs,
-    ],
-  )
-  const selectedOpeningEntry = useMemo(() => {
-    if (selectedIds.length !== 1) {
-      return null
+    return {
+      ceilingPolygons,
+      columnEntries,
+      fenceEntries,
+      itemEntries,
+      openingPolygons,
+      slabPolygons,
+      wallPolygons,
     }
-
-    return openingsPolygons.find(({ opening }) => opening.id === selectedIds[0]) ?? null
-  }, [openingsPolygons, selectedIds])
-  const selectedItemEntry = useMemo(() => {
-    if (selectedIds.length !== 1) {
-      return null
-    }
-
-    return floorplanItemEntries.find(({ item }) => item.id === selectedIds[0]) ?? null
-  }, [floorplanItemEntries, selectedIds])
-  const selectedItemClearanceMeasurements = useMemo(() => {
-    if (!selectedItemEntry) {
-      return [] as LinearMeasurementOverlay[]
-    }
-
-    const attachTo = selectedItemEntry.item.asset.attachTo
-    if (attachTo === 'wall' || attachTo === 'wall-side') {
-      return [] as LinearMeasurementOverlay[]
-    }
-
-    const polygon = selectedItemEntry.polygon
-    if (polygon.length < 4 || displayWallPolygons.length === 0) {
-      return [] as LinearMeasurementOverlay[]
-    }
-
-    const centroid = polygonCentroid(polygon)
-
-    return polygon.flatMap((startPoint, index) => {
-      const endPoint = polygon[(index + 1) % polygon.length]
-      if (!endPoint) {
-        return []
-      }
-
-      const edgeVector = {
-        x: endPoint.x - startPoint.x,
-        y: endPoint.y - startPoint.y,
-      }
-      const tangent = normalizePlanVector(edgeVector)
-      if (!tangent) {
-        return []
-      }
-
-      let outwardNormal: Point2D = {
-        x: -tangent.y,
-        y: tangent.x,
-      }
-      const midpoint = {
-        x: (startPoint.x + endPoint.x) / 2,
-        y: (startPoint.y + endPoint.y) / 2,
-      }
-      const centroidVector = {
-        x: midpoint.x - centroid.x,
-        y: midpoint.y - centroid.y,
-      }
-
-      if (dotPlanVectors(outwardNormal, centroidVector) < 0) {
-        outwardNormal = {
-          x: -outwardNormal.x,
-          y: -outwardNormal.y,
-        }
-      }
-
-      let bestHit: {
-        point: Point2D
-        distance: number
-      } | null = null
-
-      for (const { polygon: wallPolygon } of displayWallPolygons) {
-        for (let wallIndex = 0; wallIndex < wallPolygon.length; wallIndex += 1) {
-          const wallStart = wallPolygon[wallIndex]
-          const wallEnd = wallPolygon[(wallIndex + 1) % wallPolygon.length]
-          if (!(wallStart && wallEnd)) {
-            continue
-          }
-
-          const wallEdgeVector = {
-            x: wallEnd.x - wallStart.x,
-            y: wallEnd.y - wallStart.y,
-          }
-          const wallTangent = normalizePlanVector(wallEdgeVector)
-          if (!wallTangent) {
-            continue
-          }
-
-          if (
-            Math.abs(dotPlanVectors(tangent, wallTangent)) <
-            FLOORPLAN_ITEM_CLEARANCE_EDGE_PARALLEL_THRESHOLD
-          ) {
-            continue
-          }
-
-          const hit = getRaySegmentIntersection(midpoint, outwardNormal, wallStart, wallEnd)
-          if (
-            !hit ||
-            hit.rayDistance < FLOORPLAN_ITEM_CLEARANCE_MIN_DISTANCE ||
-            hit.rayDistance > FLOORPLAN_ITEM_CLEARANCE_MAX_DISTANCE
-          ) {
-            continue
-          }
-
-          if (!bestHit || hit.rayDistance < bestHit.distance) {
-            bestHit = {
-              point: hit.point,
-              distance: hit.rayDistance,
-            }
-          }
-        }
-      }
-
-      if (!bestHit) {
-        return []
-      }
-
-      const overlay = getLinearMeasurementOverlay(
-        `${selectedItemEntry.item.id}:clearance:${index}`,
-        midpoint,
-        bestHit.point,
-        formatMeasurement(bestHit.distance, unit),
-        {
-          offsetDistance: FLOORPLAN_MEASUREMENT_OFFSET,
-          offsetVector: tangent,
-        },
-      )
-
-      return overlay ? [overlay] : []
-    })
-  }, [displayWallPolygons, selectedItemEntry, unit])
-  const movingOpeningPlacementMeasurements = useMemo(() => {
-    if (!(movingNode?.type === 'door' || movingNode?.type === 'window')) {
-      return [] as LinearMeasurementOverlay[]
-    }
-
-    const openingEntry = openingsPolygons.find(({ opening }) => opening.id === movingNode.id)
-    if (!openingEntry) {
-      return [] as LinearMeasurementOverlay[]
-    }
-
-    const wallEntry = displayWallPolygons.find(
-      ({ wall }) => wall.id === openingEntry.opening.parentId,
-    )
-    if (!wallEntry || isCurvedWall(wallEntry.wall)) {
-      return [] as LinearMeasurementOverlay[]
-    }
-
-    const faceContext = getWallMeasurementFaceContext(wallEntry, displayWallPolygons)
-    if (!faceContext) {
-      return [] as LinearMeasurementOverlay[]
-    }
-
-    const wall = wallEntry.wall
-    const wallLength = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
-    if (wallLength < 1e-6) {
-      return [] as LinearMeasurementOverlay[]
-    }
-
-    const tangent = normalizePlanVector({
-      x: wall.end[0] - wall.start[0],
-      y: wall.end[1] - wall.start[1],
-    })
-    if (!tangent) {
-      return [] as LinearMeasurementOverlay[]
-    }
-
-    const opening = openingEntry.opening
-    const startDistance = opening.position[0] - opening.width / 2
-    const endDistance = opening.position[0] + opening.width / 2
-    const { leftBoundary, rightBoundary } = getAdjacentOpeningBounds(
-      {
-        id: opening.id,
-        wallId: wall.id,
-        startDistance,
-        endDistance,
-      },
-      openingsPolygons,
-    )
-    const faceOffsetDistance = (wall.thickness ?? 0.1) / 2
-    const openingFaceStart = {
-      x:
-        wall.start[0] +
-        tangent.x * startDistance +
-        faceContext.outwardNormal.x * faceOffsetDistance,
-      y:
-        wall.start[1] +
-        tangent.y * startDistance +
-        faceContext.outwardNormal.y * faceOffsetDistance,
-    }
-    const openingFaceEnd = {
-      x: wall.start[0] + tangent.x * endDistance + faceContext.outwardNormal.x * faceOffsetDistance,
-      y: wall.start[1] + tangent.y * endDistance + faceContext.outwardNormal.y * faceOffsetDistance,
-    }
-    const leftBoundaryPoint =
-      leftBoundary === null
-        ? faceContext.outerFace.start
-        : {
-            x:
-              wall.start[0] +
-              tangent.x * leftBoundary +
-              faceContext.outwardNormal.x * faceOffsetDistance,
-            y:
-              wall.start[1] +
-              tangent.y * leftBoundary +
-              faceContext.outwardNormal.y * faceOffsetDistance,
-          }
-    const rightBoundaryPoint =
-      rightBoundary === null
-        ? faceContext.outerFace.end
-        : {
-            x:
-              wall.start[0] +
-              tangent.x * rightBoundary +
-              faceContext.outwardNormal.x * faceOffsetDistance,
-            y:
-              wall.start[1] +
-              tangent.y * rightBoundary +
-              faceContext.outwardNormal.y * faceOffsetDistance,
-          }
-    const overlays: LinearMeasurementOverlay[] = []
-    const leftDistance = getPlanPointDistance(leftBoundaryPoint, openingFaceStart)
-
-    if (leftDistance >= 0.01) {
-      const overlay = getLinearMeasurementOverlay(
-        `${opening.id}:placement-left`,
-        leftBoundaryPoint,
-        openingFaceStart,
-        formatMeasurement(leftDistance, unit),
-        {
-          offsetDistance: FLOORPLAN_WALL_OUTER_MEASUREMENT_OFFSET,
-          offsetVector: faceContext.outwardNormal,
-        },
-      )
-
-      if (overlay) {
-        overlays.push({
-          ...overlay,
-          extensionStroke: FLOORPLAN_OPENING_MEASUREMENT_EXTENSION,
-          labelFill: FLOORPLAN_OPENING_MEASUREMENT_TEXT,
-          stroke: FLOORPLAN_OPENING_MEASUREMENT_STROKE,
-        })
-      }
-    }
-
-    const rightDistance = getPlanPointDistance(openingFaceEnd, rightBoundaryPoint)
-
-    if (rightDistance >= 0.01) {
-      const overlay = getLinearMeasurementOverlay(
-        `${opening.id}:placement-right`,
-        openingFaceEnd,
-        rightBoundaryPoint,
-        formatMeasurement(rightDistance, unit),
-        {
-          offsetDistance: FLOORPLAN_WALL_OUTER_MEASUREMENT_OFFSET,
-          offsetVector: faceContext.outwardNormal,
-        },
-      )
-
-      if (overlay) {
-        overlays.push({
-          ...overlay,
-          extensionStroke: FLOORPLAN_OPENING_MEASUREMENT_EXTENSION,
-          labelFill: FLOORPLAN_OPENING_MEASUREMENT_TEXT,
-          stroke: FLOORPLAN_OPENING_MEASUREMENT_STROKE,
-        })
-      }
-    }
-
-    return overlays
-  }, [displayWallPolygons, movingNode, openingsPolygons, unit])
-  const selectedWallEntry = useMemo(() => {
-    if (selectedIds.length !== 1) {
-      return null
-    }
-
-    return displayWallPolygons.find(({ wall }) => wall.id === selectedIds[0]) ?? null
-  }, [displayWallPolygons, selectedIds])
-  const selectedFenceEntry = useMemo(() => {
-    if (selectedIds.length !== 1) {
-      return null
-    }
-
-    return floorplanFenceEntries.find(({ fence }) => fence.id === selectedIds[0]) ?? null
-  }, [floorplanFenceEntries, selectedIds])
-  const selectedStairEntry = useMemo(() => {
-    if (selectedIds.length !== 1) {
-      return null
-    }
-
-    return floorplanStairEntries.find(({ stair }) => stair.id === selectedIds[0]) ?? null
-  }, [floorplanStairEntries, selectedIds])
-  const selectedRoofEntry = useMemo(() => {
-    if (selectedIds.length !== 1) {
-      return null
-    }
-
-    return floorplanRoofEntries.find(({ roof }) => roof.id === selectedIds[0]) ?? null
-  }, [floorplanRoofEntries, selectedIds])
+  }, [referenceFloorDescendants, referenceFloorLevel])
+  // Pending-mesh check was a flag the legacy active-level item entries
+  // raised when their polygon was the dimension fallback (waiting for
+  // the GLB to load to produce a tighter convex hull). Items are now
+  // registry-rendered, so the active-level entry list is always empty
+  // and this flag is permanently false.
+  const hasPendingItemMeshFootprints = false
+  // Stair fully registry-driven via `def.floorplan` (the parent walks
+  // its `stair-segment` children inside `buildStairFloorplan` to handle
+  // the cumulative-transform chain). `FloorplanRegistryLayer` renders
+  // the result; this legacy list stays empty.
+  const floorplanStairEntries = useMemo<FloorplanStairEntry[]>(() => [], [])
+  // Roof / roof-segment fully registry-driven via def.floorplan.
+  const floorplanRoofEntries = useMemo<FloorplanRoofEntry[]>(() => [], [])
+  // Slab / ceiling / zone are registry-driven; the polygon-handle, hole
+  // editor, and boundary-edit affordances live on `def.floorplanAffordances`.
+  // These legacy lookups stay as null stubs so the hole-editing fallbacks
+  // that still reference them compile cleanly.
+  const selectedSlabEntry = null as SlabPolygonEntry | null
+  const selectedCeilingEntry = null as CeilingPolygonEntry | null
+  const selectedZoneEntry = null as ZonePolygonEntry | null
   const slabById = useMemo(() => new Map(slabs.map((slab) => [slab.id, slab] as const)), [slabs])
   const zoneById = useMemo(() => new Map(zones.map((zone) => [zone.id, zone] as const)), [zones])
-  const selectedSlabEntry = useMemo(() => {
-    if (selectedIds.length !== 1) {
-      return null
-    }
-
-    return displaySlabPolygons.find(({ slab }) => slab.id === selectedIds[0]) ?? null
-  }, [displaySlabPolygons, selectedIds])
-  const selectedCeilingEntry = useMemo(() => {
-    if (selectedIds.length !== 1) {
-      return null
-    }
-
-    return ceilingPolygons.find(({ ceiling }) => ceiling.id === selectedIds[0]) ?? null
-  }, [ceilingPolygons, selectedIds])
-  const selectedZoneEntry = useMemo(() => {
-    if (!selectedZoneId) {
-      return null
-    }
-
-    return displayZonePolygons.find(({ zone }) => zone.id === selectedZoneId) ?? null
-  }, [displayZonePolygons, selectedZoneId])
+  const ceilingById = useMemo(
+    () => new Map(ceilings.map((ceiling) => [ceiling.id, ceiling] as const)),
+    [ceilings],
+  )
 
   const isSiteEditActive = phase === 'site'
   const isWallBuildActive = phase === 'structure' && mode === 'build' && tool === 'wall'
@@ -6435,6 +4578,8 @@ export function FloorplanPanel() {
   const isCeilingMoveActive = movingNode?.type === 'ceiling'
   const isFenceMoveActive = movingNode?.type === 'fence'
   const isWallMoveActive = movingNode?.type === 'wall'
+  const isSpawnMoveActive = movingNode?.type === 'spawn'
+  const isElevatorMoveActive = movingNode?.type === 'elevator'
   const isWallCurveActive = curvingWall?.type === 'wall'
   const isFenceCurveActive = curvingFence?.type === 'fence'
   const isFenceEndpointMoveActive = movingFenceEndpoint !== null
@@ -6442,6 +4587,12 @@ export function FloorplanPanel() {
     (mode === 'build' && tool === 'item') || movingNode?.type === 'item'
   const isFloorItemBuildActive = mode === 'build' && tool === 'item' && !selectedItem?.attachTo
   const isFloorItemMoveActive = movingNode?.type === 'item' && !movingNode.asset.attachTo
+  // Any registry-driven kind whose tool is currently active. Lets the floor
+  // plan emit `grid:click` / `grid:move` events to that kind's placement tool
+  // (shelf today; future Phase 5 kinds the moment they register a `tool`).
+  // Independent of whether the kind has a `def.floorplan` builder — placement
+  // works as long as the kind's tool subscribes to the emitter.
+  const isRegistryToolBuildActive = mode === 'build' && tool != null && nodeRegistry.has(tool)
   const isFloorplanGridInteractionActive =
     isFenceBuildActive ||
     isRoofBuildActive ||
@@ -6453,11 +4604,14 @@ export function FloorplanPanel() {
     isCeilingMoveActive ||
     isFenceMoveActive ||
     isWallMoveActive ||
+    isSpawnMoveActive ||
+    isElevatorMoveActive ||
     isWallCurveActive ||
     isFenceCurveActive ||
     isFenceEndpointMoveActive ||
     isFloorItemBuildActive ||
-    isFloorItemMoveActive
+    isFloorItemMoveActive ||
+    isRegistryToolBuildActive
   const floorplanPreviewStairSegment = useMemo(
     () =>
       StairSegmentNodeSchema.parse({
@@ -6551,7 +4705,11 @@ export function FloorplanPanel() {
     structureLayer !== 'zones'
   const canInteractElementFloorplanGeometry = isDeleteMode || canSelectElementFloorplanGeometry
   const canInteractFloorplanSlabs = isDeleteMode || canSelectElementFloorplanGeometry
-  const canInteractWithGuides = showGuides && canSelectElementFloorplanGeometry
+  const canInteractWithGuides =
+    showGuides &&
+    canSelectElementFloorplanGeometry &&
+    !referenceScaleDraft &&
+    !pendingReferenceScale
   const canSelectFloorplanZones =
     mode === 'select' &&
     floorplanSelectionTool === 'click' &&
@@ -6570,6 +4728,8 @@ export function FloorplanPanel() {
       !movingFenceEndpoint &&
       isFloorplanStructureContextActive) ||
     isDeleteMode
+  const canSelectFloorplanElevators = canSelectFloorplanStairs
+  const canSelectFloorplanSpawns = canSelectFloorplanStairs
   const canSelectFloorplanItems =
     (mode === 'select' &&
       floorplanSelectionTool === 'click' &&
@@ -6583,6 +4743,7 @@ export function FloorplanPanel() {
     !movingNode &&
     !movingFenceEndpoint &&
     isFloorplanStructureContextActive
+  const canFocusFloorplanSpawns = canFocusFloorplanStairs
   const canFocusFloorplanItems =
     mode === 'select' &&
     floorplanSelectionTool === 'click' &&
@@ -6591,15 +4752,6 @@ export function FloorplanPanel() {
     isFloorplanItemContextActive
   const visibleSitePolygon = phase === 'site' ? displaySitePolygon : null
   const shouldShowSiteBoundaryHandles = isSiteEditActive && visibleSitePolygon !== null
-  const shouldShowPersistentWallEndpointHandles =
-    mode === 'select' && !movingNode && !movingFenceEndpoint
-  const shouldShowSlabBoundaryHandles =
-    mode === 'select' &&
-    !movingNode &&
-    floorplanSelectionTool === 'click' &&
-    selectedSlabEntry !== null
-  const shouldShowZoneBoundaryHandles = canSelectFloorplanZones && selectedZoneEntry !== null
-  const showZonePolygons = true // Zone polygons always visible (labels always clickable)
   const visibleZonePolygons = displayZonePolygons
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
   const highlightedFloorplanIdSet = useMemo(
@@ -6635,150 +4787,6 @@ export function FloorplanPanel() {
 
     return toSvgSelectionBounds(visibleMarqueeBounds)
   }, [visibleMarqueeBounds])
-  const wallEndpointHandles = useMemo(() => {
-    if (isOpeningPlacementActive || movingNode) {
-      return []
-    }
-
-    return displayWallPolygons.flatMap(({ wall }) => {
-      const isSelected = selectedIdSet.has(wall.id)
-      const isVisible =
-        shouldShowPersistentWallEndpointHandles ||
-        isWallBuildActive ||
-        isSelected ||
-        wallEndpointDraft?.wallId === wall.id
-      if (!isVisible) {
-        return []
-      }
-
-      return (['start', 'end'] as const).map((endpoint) => ({
-        wall,
-        endpoint,
-        point: endpoint === 'start' ? wall.start : wall.end,
-        isSelected,
-        isActive: wallEndpointDraft?.wallId === wall.id && wallEndpointDraft.endpoint === endpoint,
-      }))
-    })
-  }, [
-    displayWallPolygons,
-    isOpeningPlacementActive,
-    isWallBuildActive,
-    movingNode,
-    selectedIdSet,
-    shouldShowPersistentWallEndpointHandles,
-    wallEndpointDraft,
-  ])
-  const fenceEndpointHandles = useMemo(() => {
-    if (
-      isOpeningPlacementActive ||
-      movingNode ||
-      isFenceCurveActive ||
-      mode !== 'select' ||
-      floorplanSelectionTool !== 'click' ||
-      !selectedFenceEntry
-    ) {
-      return []
-    }
-
-    return (['start', 'end'] as const).map((endpoint) => ({
-      fence: selectedFenceEntry.fence,
-      endpoint,
-      point: endpoint === 'start' ? selectedFenceEntry.fence.start : selectedFenceEntry.fence.end,
-      isSelected: true,
-      isActive:
-        movingFenceEndpoint?.fence.id === selectedFenceEntry.fence.id &&
-        movingFenceEndpoint.endpoint === endpoint,
-    }))
-  }, [
-    floorplanSelectionTool,
-    isFenceCurveActive,
-    isOpeningPlacementActive,
-    mode,
-    movingFenceEndpoint,
-    movingNode,
-    selectedFenceEntry,
-  ])
-  const wallCurveHandles = useMemo(() => {
-    if (
-      isOpeningPlacementActive ||
-      movingNode ||
-      mode !== 'select' ||
-      floorplanSelectionTool !== 'click' ||
-      !selectedWallEntry
-    ) {
-      return []
-    }
-
-    const hasWallChildrenBlockingCurve = (selectedWallEntry.wall.children ?? []).some((childId) => {
-      const childNode = levelDescendantNodeById.get(childId as AnyNodeId)
-      if (!childNode) {
-        return false
-      }
-
-      if (childNode.type === 'door' || childNode.type === 'window') {
-        return true
-      }
-
-      if (childNode.type === 'item') {
-        const attachTo = childNode.asset?.attachTo
-        return attachTo === 'wall' || attachTo === 'wall-side'
-      }
-
-      return false
-    })
-    if (hasWallChildrenBlockingCurve) {
-      return []
-    }
-
-    const centerPoint = getWallMidpointHandlePoint(selectedWallEntry.wall)
-
-    return [
-      {
-        wall: selectedWallEntry.wall,
-        point: [centerPoint.x, centerPoint.y] as WallPlanPoint,
-        isActive: wallCurveDraft?.wallId === selectedWallEntry.wall.id,
-      },
-    ]
-  }, [
-    floorplanSelectionTool,
-    isOpeningPlacementActive,
-    mode,
-    movingNode,
-    levelDescendantNodeById,
-    selectedWallEntry,
-    wallCurveDraft,
-  ])
-  const slabVertexHandles = useMemo(() => {
-    if (!shouldShowSlabBoundaryHandles) {
-      return []
-    }
-
-    return selectedSlabEntry.polygon.map((point, vertexIndex) => ({
-      nodeId: selectedSlabEntry.slab.id,
-      vertexIndex,
-      point: toWallPlanPoint(point),
-      isActive:
-        slabVertexDragState?.slabId === selectedSlabEntry.slab.id &&
-        slabVertexDragState.vertexIndex === vertexIndex,
-    }))
-  }, [selectedSlabEntry, shouldShowSlabBoundaryHandles, slabVertexDragState])
-  const slabMidpointHandles = useMemo(() => {
-    if (!(shouldShowSlabBoundaryHandles && !slabVertexDragState)) {
-      return []
-    }
-
-    return selectedSlabEntry.polygon.map((point, edgeIndex, polygon) => {
-      const nextPoint = polygon[(edgeIndex + 1) % polygon.length]
-      return {
-        nodeId: selectedSlabEntry.slab.id,
-        edgeIndex,
-        point: [
-          (point.x + (nextPoint?.x ?? point.x)) / 2,
-          (point.y + (nextPoint?.y ?? point.y)) / 2,
-        ] as WallPlanPoint,
-      }
-    })
-  }, [selectedSlabEntry, shouldShowSlabBoundaryHandles, slabVertexDragState])
   const siteVertexHandles = useMemo(() => {
     if (!(shouldShowSiteBoundaryHandles && visibleSitePolygon)) {
       return []
@@ -6810,37 +4818,6 @@ export function FloorplanPanel() {
       }
     })
   }, [shouldShowSiteBoundaryHandles, siteVertexDragState, visibleSitePolygon])
-  const zoneVertexHandles = useMemo(() => {
-    if (!shouldShowZoneBoundaryHandles) {
-      return []
-    }
-
-    return selectedZoneEntry.polygon.map((point, vertexIndex) => ({
-      nodeId: selectedZoneEntry.zone.id,
-      vertexIndex,
-      point: toWallPlanPoint(point),
-      isActive:
-        zoneVertexDragState?.zoneId === selectedZoneEntry.zone.id &&
-        zoneVertexDragState.vertexIndex === vertexIndex,
-    }))
-  }, [selectedZoneEntry, shouldShowZoneBoundaryHandles, zoneVertexDragState])
-  const zoneMidpointHandles = useMemo(() => {
-    if (!(shouldShowZoneBoundaryHandles && !zoneVertexDragState)) {
-      return []
-    }
-
-    return selectedZoneEntry.polygon.map((point, edgeIndex, polygon) => {
-      const nextPoint = polygon[(edgeIndex + 1) % polygon.length]
-      return {
-        nodeId: selectedZoneEntry.zone.id,
-        edgeIndex,
-        point: [
-          (point.x + (nextPoint?.x ?? point.x)) / 2,
-          (point.y + (nextPoint?.y ?? point.y)) / 2,
-        ] as WallPlanPoint,
-      }
-    })
-  }, [selectedZoneEntry, shouldShowZoneBoundaryHandles, zoneVertexDragState])
 
   const draftPolygon = useMemo(() => {
     if (!(levelId && draftStart && draftEnd && isWallLongEnough(draftStart, draftEnd))) {
@@ -6945,8 +4922,9 @@ export function FloorplanPanel() {
   const fittedViewport = useMemo(() => {
     const allPoints = [
       ...(visibleSitePolygon ? visibleSitePolygon.polygon : []),
-      ...ceilingPolygons.flatMap((entry) => entry.polygon),
+      ...displayCeilingPolygons.flatMap((entry) => entry.polygon),
       ...displaySlabPolygons.flatMap((entry) => entry.polygon),
+      ...floorplanElevatorEntries.flatMap((entry) => entry.polygon),
       ...floorplanFenceEntries.flatMap((entry) => entry.centerline),
       ...floorplanItemEntries.flatMap((entry) => entry.polygon),
       ...floorplanRoofEntries.flatMap((entry) =>
@@ -6992,8 +4970,9 @@ export function FloorplanPanel() {
       width,
     }
   }, [
-    ceilingPolygons,
+    displayCeilingPolygons,
     displaySlabPolygons,
+    floorplanElevatorEntries,
     floorplanFenceEntries,
     floorplanItemEntries,
     floorplanRoofEntries,
@@ -7071,12 +5050,10 @@ export function FloorplanPanel() {
       movingFenceEndpoint != null ||
       curvingWall != null ||
       curvingFence != null ||
-      slabVertexDragState != null ||
       siteVertexDragState != null ||
-      zoneVertexDragState != null ||
       isPolygonDraftBuildActive
 
-    if (!hasUserAdjustedViewportRef.current && !transientFloorplanFit) {
+    if (!(hasUserAdjustedViewportRef.current || transientFloorplanFit)) {
       setViewport((current) =>
         floorplanViewportEquals(current, fittedViewport) ? current : fittedViewport,
       )
@@ -7091,8 +5068,6 @@ export function FloorplanPanel() {
     movingFenceEndpoint,
     movingNode,
     siteVertexDragState,
-    slabVertexDragState,
-    zoneVertexDragState,
   ])
 
   const viewBox = useMemo(() => {
@@ -7126,72 +5101,12 @@ export function FloorplanPanel() {
     [floorplanWorldUnitsPerPixel],
   )
   const wallSelectionHatchStrokeWidth = useMemo(
-    () => Math.max(floorplanWorldUnitsPerPixel, 0.0001),
+    () => Math.max(floorplanWorldUnitsPerPixel * 0.25, 0.0001),
     [floorplanWorldUnitsPerPixel],
   )
-  const selectedOpeningActionMenuPosition = useMemo(
-    () =>
-      selectedOpeningEntry
-        ? getFloorplanActionMenuPosition(selectedOpeningEntry.polygon, viewBox, surfaceSize)
-        : null,
-    [selectedOpeningEntry, surfaceSize, viewBox],
-  )
-  const selectedItemActionMenuPosition = useMemo(
-    () =>
-      selectedItemEntry
-        ? getFloorplanActionMenuPosition(selectedItemEntry.polygon, viewBox, surfaceSize)
-        : null,
-    [selectedItemEntry, surfaceSize, viewBox],
-  )
-  const selectedSlabActionMenuPosition = useMemo(
-    () =>
-      selectedSlabEntry
-        ? getFloorplanActionMenuPosition(selectedSlabEntry.polygon, viewBox, surfaceSize)
-        : null,
-    [selectedSlabEntry, surfaceSize, viewBox],
-  )
-  const selectedCeilingActionMenuPosition = useMemo(
-    () =>
-      selectedCeilingEntry
-        ? getFloorplanActionMenuPosition(selectedCeilingEntry.polygon, viewBox, surfaceSize)
-        : null,
-    [selectedCeilingEntry, surfaceSize, viewBox],
-  )
-  const selectedWallActionMenuPosition = useMemo(
-    () =>
-      selectedWallEntry
-        ? getFloorplanActionMenuPosition(selectedWallEntry.polygon, viewBox, surfaceSize)
-        : null,
-    [selectedWallEntry, surfaceSize, viewBox],
-  )
-  const selectedFenceActionMenuPosition = useMemo(
-    () =>
-      selectedFenceEntry
-        ? getFloorplanActionMenuPosition(selectedFenceEntry.centerline, viewBox, surfaceSize)
-        : null,
-    [selectedFenceEntry, surfaceSize, viewBox],
-  )
-  const selectedStairActionMenuPosition = useMemo(
-    () =>
-      selectedStairEntry
-        ? getFloorplanActionMenuPosition(
-            selectedStairEntry.hitPolygons.flat(),
-            viewBox,
-            surfaceSize,
-          )
-        : null,
-    [selectedStairEntry, surfaceSize, viewBox],
-  )
-  const selectedRoofActionMenuPosition = useMemo(
-    () =>
-      selectedRoofEntry
-        ? getFloorplanActionMenuPosition(
-            selectedRoofEntry.segments.flatMap(({ polygon }) => polygon),
-            viewBox,
-            surfaceSize,
-          )
-        : null,
-    [selectedRoofEntry, surfaceSize, viewBox],
+  const slabSelectionHatchStrokeWidth = useMemo(
+    () => Math.max(floorplanWorldUnitsPerPixel * 0.55, 0.0001),
+    [floorplanWorldUnitsPerPixel],
   )
   const floorplanCursorAnchorPosition = useMemo(() => {
     if (
@@ -7201,27 +5116,27 @@ export function FloorplanPanel() {
       viewBox.width > 0 &&
       viewBox.height > 0
     ) {
-      const svgPoint = toSvgPlanPoint(cursorPoint)
-
-      if (
-        svgPoint.x >= viewBox.minX &&
-        svgPoint.x <= viewBox.minX + viewBox.width &&
-        svgPoint.y >= viewBox.minY &&
-        svgPoint.y <= viewBox.minY + viewBox.height
-      ) {
-        return {
-          x: ((svgPoint.x - viewBox.minX) / viewBox.width) * surfaceSize.width,
-          y: ((svgPoint.y - viewBox.minY) / viewBox.height) * surfaceSize.height,
-        }
-      }
+      return projectSvgPointToSurface(
+        rotateSvgPoint(toSvgPlanPoint(cursorPoint), floorplanSceneRotationDeg),
+        viewBox,
+        surfaceSize,
+      )
     }
 
     return floorplanCursorPosition
-  }, [cursorPoint, floorplanCursorPosition, surfaceSize.height, surfaceSize.width, viewBox])
+  }, [
+    cursorPoint,
+    floorplanCursorPosition,
+    floorplanSceneRotationDeg,
+    surfaceSize,
+    surfaceSize.height,
+    surfaceSize.width,
+    viewBox,
+  ])
 
   useEffect(() => {
     setHoveredGuideCorner(null)
-  }, [selectedGuide?.id])
+  }, [])
 
   useEffect(() => {
     if (!(selectedGuide && showGuides && canInteractWithGuides)) {
@@ -7260,19 +5175,25 @@ export function FloorplanPanel() {
       hoveredGuideCorner,
     )
 
-    if (
-      handleSvg.x < viewBox.minX ||
-      handleSvg.x > viewBox.minX + viewBox.width ||
-      handleSvg.y < viewBox.minY ||
-      handleSvg.y > viewBox.minY + viewBox.height
-    ) {
+    const centerPosition = projectSvgPointToSurface(
+      rotateSvgPoint(centerSvg, floorplanSceneRotationDeg),
+      viewBox,
+      surfaceSize,
+    )
+    const handlePosition = projectSvgPointToSurface(
+      rotateSvgPoint(handleSvg, floorplanSceneRotationDeg),
+      viewBox,
+      surfaceSize,
+    )
+
+    if (!(centerPosition && handlePosition)) {
       return null
     }
 
-    const centerX = ((centerSvg.x - viewBox.minX) / viewBox.width) * surfaceSize.width
-    const centerY = ((centerSvg.y - viewBox.minY) / viewBox.height) * surfaceSize.height
-    const handleX = ((handleSvg.x - viewBox.minX) / viewBox.width) * surfaceSize.width
-    const handleY = ((handleSvg.y - viewBox.minY) / viewBox.height) * surfaceSize.height
+    const centerX = centerPosition.x
+    const centerY = centerPosition.y
+    const handleX = handlePosition.x
+    const handleY = handlePosition.y
 
     let directionX = handleX - centerX
     let directionY = handleY - centerY
@@ -7299,8 +5220,10 @@ export function FloorplanPanel() {
     }
   }, [
     hoveredGuideCorner,
+    floorplanSceneRotationDeg,
     selectedGuide,
     selectedGuideDimensions,
+    surfaceSize,
     surfaceSize.height,
     surfaceSize.width,
     viewBox,
@@ -7314,37 +5237,51 @@ export function FloorplanPanel() {
       theme === 'dark'
         ? {
             surface: '#0a0e1b',
-            minorGrid: '#475569',
-            majorGrid: '#94a3b8',
-            minorGridOpacity: 0.7,
-            majorGridOpacity: 0.9,
-            slabFill: 'rgba(100, 116, 139, 0.16)',
-            slabStroke: 'rgba(148, 163, 184, 0.45)',
-            selectedSlabFill: 'rgba(167, 139, 250, 0.14)',
-            selectedSlabStroke: '#a78bfa',
-            ceilingFill: 'rgba(56, 189, 248, 0.12)',
-            ceilingStroke: '#38bdf8',
+            minorGrid: '#334155',
+            majorGrid: '#64748b',
+            minorGridOpacity: 0.62,
+            majorGridOpacity: 0.86,
+            slabFill: 'rgba(51, 65, 85, 0.48)',
+            slabStroke: 'rgba(203, 213, 225, 0.82)',
+            selectedSlabFill: 'rgba(59, 130, 246, 0.14)',
+            selectedSlabStroke: '#93c5fd',
+            ceilingFill: 'rgba(15, 23, 42, 0.18)',
+            ceilingStroke: 'rgba(226, 232, 240, 0.74)',
             selectedCeilingFill: 'rgba(59, 130, 246, 0.16)',
-            selectedCeilingStroke: '#2563eb',
-            wallFill: '#ffffff',
-            wallStroke: 'rgba(31, 41, 55, 0.9)',
-            wallInnerStroke: 'rgba(51, 65, 85, 0.72)',
-            wallShadow: 'rgba(15, 23, 42, 0.12)',
-            wallHoverStroke: '#60a5fa',
+            selectedCeilingStroke: '#93c5fd',
+            wallFill: '#d8dee9',
+            wallStroke: '#f8fafc',
+            wallInnerStroke: 'rgba(148, 163, 184, 0.82)',
+            wallShadow: 'rgba(0, 0, 0, 0.42)',
+            wallHoverStroke: '#7dd3fc',
             deleteFill: '#f87171',
             deleteStroke: '#ef4444',
             deleteWallFill: '#ef4444',
             deleteWallHoverStroke: '#fca5a5',
-            selectedFill: '#fafafa',
-            selectedStroke: '#3b82f6',
+            selectedFill: '#eff6ff',
+            selectedStroke: '#60a5fa',
             draftFill: '#818cf8',
             draftStroke: '#c7d2fe',
-            measurementStroke: '#cbd5e1',
+            measurementStroke: '#e2e8f0',
             cursor: '#818cf8',
             editCursor: '#8381ed',
             anchor: '#818cf8',
             openingFill: '#0a0e1b',
-            openingStroke: '#fafafa',
+            openingStroke: '#f8fafc',
+            roofFill: 'rgba(56, 189, 248, 0.16)',
+            roofActiveFill: 'rgba(56, 189, 248, 0.24)',
+            roofSelectedFill: 'rgba(147, 197, 253, 0.28)',
+            roofStroke: 'rgba(125, 211, 252, 0.82)',
+            roofActiveStroke: '#38bdf8',
+            roofSelectedStroke: '#93c5fd',
+            roofRidgeStroke: 'rgba(186, 230, 253, 0.84)',
+            roofSelectedRidgeStroke: '#eff6ff',
+            stairFill: 'rgba(226, 232, 240, 0.12)',
+            stairSelectedFill: 'rgba(96, 165, 250, 0.18)',
+            stairStroke: '#e2e8f0',
+            stairAccent: '#f8fafc',
+            stairTread: 'rgba(226, 232, 240, 0.68)',
+            stairSelectedTread: 'rgba(147, 197, 253, 0.86)',
             endpointHandleFill: '#fff7ed',
             endpointHandleStroke: '#c2410c',
             endpointHandleHoverStroke: '#fb923c',
@@ -7360,15 +5297,15 @@ export function FloorplanPanel() {
             majorGrid: '#475569',
             minorGridOpacity: 0.7,
             majorGridOpacity: 0.9,
-            slabFill: 'rgba(148, 163, 184, 0.22)',
-            slabStroke: 'rgba(100, 116, 139, 0.55)',
-            selectedSlabFill: 'rgba(167, 139, 250, 0.14)',
-            selectedSlabStroke: '#a78bfa',
-            ceilingFill: 'rgba(14, 165, 233, 0.12)',
-            ceilingStroke: '#0ea5e9',
+            slabFill: '#f6f6f6',
+            slabStroke: '#9e9e9e',
+            selectedSlabFill: 'rgba(59, 130, 246, 0.14)',
+            selectedSlabStroke: '#3b82f6',
+            ceilingFill: '#f6f6f6',
+            ceilingStroke: '#9e9e9e',
             selectedCeilingFill: 'rgba(59, 130, 246, 0.16)',
             selectedCeilingStroke: '#2563eb',
-            wallFill: '#ffffff',
+            wallFill: '#1f2937',
             wallStroke: 'rgba(31, 41, 55, 0.9)',
             wallInnerStroke: 'rgba(71, 85, 105, 0.58)',
             wallShadow: 'rgba(15, 23, 42, 0.1)',
@@ -7387,6 +5324,20 @@ export function FloorplanPanel() {
             anchor: '#4338ca',
             openingFill: '#ffffff',
             openingStroke: '#171717',
+            roofFill: 'rgba(14, 165, 233, 0.08)',
+            roofActiveFill: 'rgba(14, 165, 233, 0.14)',
+            roofSelectedFill: 'rgba(14, 165, 233, 0.2)',
+            roofStroke: 'rgba(14, 165, 233, 0.65)',
+            roofActiveStroke: '#0ea5e9',
+            roofSelectedStroke: '#0369a1',
+            roofRidgeStroke: 'rgba(3, 105, 161, 0.75)',
+            roofSelectedRidgeStroke: '#0f172a',
+            stairFill: 'rgba(255, 255, 255, 0.02)',
+            stairSelectedFill: 'rgba(59, 130, 246, 0.08)',
+            stairStroke: 'rgba(23, 23, 23, 0.88)',
+            stairAccent: 'rgba(23, 23, 23, 0.96)',
+            stairTread: 'rgba(38, 38, 38, 0.62)',
+            stairSelectedTread: 'rgba(37, 99, 235, 0.78)',
             endpointHandleFill: '#fff7ed',
             endpointHandleStroke: '#c2410c',
             endpointHandleHoverStroke: '#fb923c',
@@ -7399,36 +5350,214 @@ export function FloorplanPanel() {
     [theme],
   )
   const wallSelectionHatchId = useMemo(() => `floorplan-wall-selection-hatch-${theme}`, [theme])
+  // Subset of the legacy palette surfaced to registry-driven kinds via
+  // <FloorplanRenderProvider>. Mirrors `FloorplanPalette` in `@pascal-app/
+  // core` — keep slot names + meanings in sync.
+  const floorplanRegistryPalette = useMemo<FloorplanRenderContextValue['palette']>(
+    () => ({
+      selectedStroke: palette.selectedStroke,
+      selectedFill: palette.selectedFill,
+      selectedHatch: palette.selectedStroke,
+      wallHoverStroke: palette.wallHoverStroke,
+      endpointHandleFill: palette.endpointHandleFill,
+      endpointHandleStroke: palette.endpointHandleStroke,
+      endpointHandleHoverStroke: palette.endpointHandleHoverStroke,
+      endpointHandleActiveFill: palette.endpointHandleActiveFill,
+      endpointHandleActiveStroke: palette.endpointHandleActiveStroke,
+      curveHandleFill: palette.curveHandleFill,
+      curveHandleStroke: palette.curveHandleStroke,
+      curveHandleHoverStroke: palette.curveHandleHoverStroke,
+      measurementStroke: palette.measurementStroke,
+      measurementLabelBackground: theme === 'dark' ? '#0f172a' : '#ffffff',
+      measurementLabelText: theme === 'dark' ? '#e2e8f0' : '#171717',
+    }),
+    [palette, theme],
+  )
+  const slabSelectionHatchId = useMemo(() => `floorplan-slab-selection-hatch-${theme}`, [theme])
   const gridSteps = useMemo(
     () => getVisibleGridSteps(viewBox.width, surfaceSize.width),
     [surfaceSize.width, viewBox.width],
+  )
+  const gridBounds = useMemo(
+    () => getRotatedViewBoxBounds(viewBox, floorplanSceneRotationDeg),
+    [floorplanSceneRotationDeg, viewBox],
   )
 
   const minorGridPath = useMemo(
     () =>
       buildGridPath(
-        viewBox.minX,
-        viewBox.minX + viewBox.width,
-        viewBox.minY,
-        viewBox.minY + viewBox.height,
+        gridBounds.minX,
+        gridBounds.maxX,
+        gridBounds.minY,
+        gridBounds.maxY,
         gridSteps.minorStep,
         {
           excludeStep: gridSteps.majorStep,
         },
       ),
-    [gridSteps.majorStep, gridSteps.minorStep, viewBox],
+    [gridBounds, gridSteps.majorStep, gridSteps.minorStep],
   )
   const majorGridPath = useMemo(
     () =>
       buildGridPath(
-        viewBox.minX,
-        viewBox.minX + viewBox.width,
-        viewBox.minY,
-        viewBox.minY + viewBox.height,
+        gridBounds.minX,
+        gridBounds.maxX,
+        gridBounds.minY,
+        gridBounds.maxY,
         gridSteps.majorStep,
       ),
-    [gridSteps.majorStep, viewBox],
+    [gridBounds, gridSteps.majorStep],
   )
+  const floorplanUnitsPerPixel = viewBox.width / Math.max(surfaceSize.width, 1)
+
+  useEffect(() => {
+    setReferenceScaleUnit(unit === 'imperial' ? 'feet' : 'meters')
+  }, [unit])
+
+  const startReferenceScaleForGuide = useCallback(
+    (guideId: GuideNode['id']) => {
+      const guide = guideById.get(guideId)
+      if (!guide) {
+        return
+      }
+
+      setReferenceScaleDraft({
+        guideId: guide.id,
+        start: null,
+        cursor: null,
+      })
+      setPendingReferenceScale(null)
+      setMode('select')
+      setFloorplanSelectionTool('click')
+      setShowGuides(true)
+      setSelection({ selectedIds: [], zoneId: null })
+      setSelectedReferenceId(guide.id)
+    },
+    [
+      guideById,
+      setFloorplanSelectionTool,
+      setMode,
+      setSelectedReferenceId,
+      setSelection,
+      setShowGuides,
+    ],
+  )
+
+  useEffect(() => {
+    const handleSetReferenceScale = (payload: { guideId?: GuideNode['id'] }) => {
+      if (payload.guideId) {
+        startReferenceScaleForGuide(payload.guideId)
+      }
+    }
+
+    guideEmitter.on('guide:set-reference-scale', handleSetReferenceScale)
+    return () => {
+      guideEmitter.off('guide:set-reference-scale', handleSetReferenceScale)
+    }
+  }, [startReferenceScaleForGuide])
+
+  useEffect(() => {
+    const handleCancel = () => {
+      setReferenceScaleDraft(null)
+      setPendingReferenceScale(null)
+    }
+
+    guideEmitter.on('guide:cancel-reference-scale', handleCancel)
+    return () => {
+      guideEmitter.off('guide:cancel-reference-scale', handleCancel)
+    }
+  }, [])
+
+  useEffect(() => {
+    const handleDeleted = (payload: { guideId?: GuideNode['id'] }) => {
+      if (!payload.guideId) {
+        return
+      }
+
+      setReferenceScaleDraft((current) => (current?.guideId === payload.guideId ? null : current))
+      setPendingReferenceScale((current) => (current?.guideId === payload.guideId ? null : current))
+      clearGuideUi(payload.guideId)
+    }
+
+    guideEmitter.on('guide:deleted', handleDeleted)
+    return () => {
+      guideEmitter.off('guide:deleted', handleDeleted)
+    }
+  }, [clearGuideUi])
+
+  const handleReferenceScaleConfirm = useCallback(() => {
+    if (!pendingReferenceScale) {
+      return
+    }
+
+    const guide = guideById.get(pendingReferenceScale.guideId)
+    if (!guide) {
+      setPendingReferenceScale(null)
+      return
+    }
+
+    const displayLength = Number(referenceScaleValue)
+    if (!(displayLength > 0)) {
+      return
+    }
+
+    const realLengthMeters = convertReferenceLengthToMeters(displayLength, referenceScaleUnit)
+    const requestedScaleFactor = realLengthMeters / pendingReferenceScale.measuredLengthUnits
+    const currentGuideScale = guide.scale > 0 ? guide.scale : 1
+    const nextGuideScale = Math.max(
+      currentGuideScale * requestedScaleFactor,
+      FLOORPLAN_GUIDE_MIN_SCALE,
+    )
+    const appliedScaleFactor = nextGuideScale / currentGuideScale
+    const scaledEnd: WallPlanPoint = [
+      pendingReferenceScale.start[0] +
+        (pendingReferenceScale.end[0] - pendingReferenceScale.start[0]) * appliedScaleFactor,
+      pendingReferenceScale.start[1] +
+        (pendingReferenceScale.end[1] - pendingReferenceScale.start[1]) * appliedScaleFactor,
+    ]
+    const scaledMeasuredLengthUnits = Math.hypot(
+      scaledEnd[0] - pendingReferenceScale.start[0],
+      scaledEnd[1] - pendingReferenceScale.start[1],
+    )
+    const nextGuidePosition: GuideNode['position'] = [
+      pendingReferenceScale.start[0] +
+        (guide.position[0] - pendingReferenceScale.start[0]) * appliedScaleFactor,
+      guide.position[1],
+      pendingReferenceScale.start[1] +
+        (guide.position[2] - pendingReferenceScale.start[1]) * appliedScaleFactor,
+    ]
+    const metersPerUnit =
+      scaledMeasuredLengthUnits > 0 ? realLengthMeters / scaledMeasuredLengthUnits : 1
+
+    updateNode(
+      pendingReferenceScale.guideId as AnyNodeId,
+      {
+        position: nextGuidePosition,
+        scale: nextGuideScale,
+        scaleReference: {
+          start: pendingReferenceScale.start,
+          end: scaledEnd,
+          realLengthMeters,
+          measuredLengthUnits: scaledMeasuredLengthUnits,
+          metersPerUnit,
+          label: formatReferenceScaleLabel(displayLength, referenceScaleUnit),
+        },
+      } as Partial<GuideNode>,
+    )
+    setGuideLocked(pendingReferenceScale.guideId, true)
+    setGuideScaleReferenceVisible(pendingReferenceScale.guideId, true)
+    setSelectedReferenceId(pendingReferenceScale.guideId)
+    setPendingReferenceScale(null)
+  }, [
+    guideById,
+    pendingReferenceScale,
+    referenceScaleUnit,
+    referenceScaleValue,
+    setGuideLocked,
+    setGuideScaleReferenceVisible,
+    setSelectedReferenceId,
+    updateNode,
+  ])
 
   const getSvgPointFromClientPoint = useCallback(
     (clientX: number, clientY: number): SvgPoint | null => {
@@ -7465,17 +5594,118 @@ export function FloorplanPanel() {
     },
     [getSvgPointFromClientPoint, buildingRotationY],
   )
+
+  const previewElevatorResize = useCallback(
+    (dragState: ElevatorResizeDragState, planPoint: WallPlanPoint) => {
+      const localDeltaX = planPoint[0] - dragState.center.x
+      const localDeltaY = planPoint[1] - dragState.center.y
+      const [localX, localY] = rotatePlanVector(localDeltaX, localDeltaY, -dragState.rotation)
+      const axis = getElevatorResizeAxis(dragState.handle)
+      const sign = getElevatorResizeSign(dragState.handle)
+      const localDistance = sign * (axis === 'width' ? localX : localY)
+      const nextOuterSize = Math.max(0.1, localDistance) * 2
+
+      if (axis === 'width') {
+        const nextShaftWidth = roundPlanMeters(
+          Math.max(0.8, nextOuterSize - dragState.shaftWallThickness * 2),
+        )
+        const nextCabWidth = nextShaftWidth
+        useLiveNodeOverrides
+          .getState()
+          .set(dragState.elevatorId, { shaftWidth: nextShaftWidth, width: nextCabWidth })
+        setCursorPoint(planPoint)
+        return { shaftWidth: nextShaftWidth, width: nextCabWidth } satisfies Partial<ElevatorNode>
+      }
+
+      const nextShaftDepth = roundPlanMeters(
+        Math.max(0.8, nextOuterSize - dragState.shaftWallThickness * 2),
+      )
+      const nextCabDepth = nextShaftDepth
+      useLiveNodeOverrides
+        .getState()
+        .set(dragState.elevatorId, { depth: nextCabDepth, shaftDepth: nextShaftDepth })
+      setCursorPoint(planPoint)
+      return { depth: nextCabDepth, shaftDepth: nextShaftDepth } satisfies Partial<ElevatorNode>
+    },
+    [],
+  )
+
+  const handleElevatorResizePointerDown = useCallback(
+    (
+      entry: FloorplanElevatorEntry,
+      handle: ElevatorResizeHandle,
+      event: ReactPointerEvent<SVGCircleElement>,
+    ) => {
+      if (event.button !== 0 || mode !== 'select') {
+        return
+      }
+
+      event.preventDefault()
+      event.stopPropagation()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      setHoveredElevatorId(null)
+      setSelection({ selectedIds: [entry.elevator.id] })
+
+      setElevatorResizeDragState({
+        center: entry.center,
+        elevatorId: entry.elevator.id,
+        handle,
+        pointerId: event.pointerId,
+        rotation: entry.rotation,
+        shaftWallThickness: entry.shaftWallThickness,
+      })
+    },
+    [mode, setSelection],
+  )
+
+  const handleElevatorResizePointerMove = useCallback(
+    (event: ReactPointerEvent<SVGCircleElement>) => {
+      const dragState = elevatorResizeDragState
+      if (!dragState || dragState.pointerId !== event.pointerId) {
+        return
+      }
+
+      const planPoint = getPlanPointFromClientPoint(event.clientX, event.clientY)
+      if (!planPoint) {
+        return
+      }
+
+      event.preventDefault()
+      event.stopPropagation()
+      previewElevatorResize(dragState, planPoint)
+    },
+    [elevatorResizeDragState, getPlanPointFromClientPoint, previewElevatorResize],
+  )
+
+  const handleElevatorResizePointerUp = useCallback(
+    (event: ReactPointerEvent<SVGCircleElement>) => {
+      const dragState = elevatorResizeDragState
+      if (!dragState || dragState.pointerId !== event.pointerId) {
+        return
+      }
+
+      const planPoint = getPlanPointFromClientPoint(event.clientX, event.clientY)
+      const updates = planPoint ? previewElevatorResize(dragState, planPoint) : {}
+
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      }
+
+      useLiveNodeOverrides.getState().clear(dragState.elevatorId)
+      if (Object.keys(updates).length > 0) {
+        updateNode(dragState.elevatorId as AnyNodeId, updates)
+      }
+      setElevatorResizeDragState(null)
+      setCursorPoint(null)
+    },
+    [elevatorResizeDragState, getPlanPointFromClientPoint, previewElevatorResize, updateNode],
+  )
+
   useEffect(() => {
     siteBoundaryDraftRef.current = siteBoundaryDraft
   }, [siteBoundaryDraft])
-
-  useEffect(() => {
-    slabBoundaryDraftRef.current = slabBoundaryDraft
-  }, [slabBoundaryDraft])
-
-  useEffect(() => {
-    zoneBoundaryDraftRef.current = zoneBoundaryDraft
-  }, [zoneBoundaryDraft])
 
   useEffect(() => {
     guideTransformDraftRef.current = guideTransformDraft
@@ -7706,16 +5936,6 @@ export function FloorplanPanel() {
     setSiteBoundaryDraft(null)
     setHoveredSiteHandleId(null)
   }, [])
-  const clearSlabBoundaryInteraction = useCallback(() => {
-    setSlabVertexDragState(null)
-    setSlabBoundaryDraft(null)
-    setHoveredSlabHandleId(null)
-  }, [])
-  const clearZoneBoundaryInteraction = useCallback(() => {
-    setZoneVertexDragState(null)
-    setZoneBoundaryDraft(null)
-    setHoveredZoneHandleId(null)
-  }, [])
 
   const clearDraft = useCallback(() => {
     clearWallPlacementDraft()
@@ -7727,8 +5947,6 @@ export function FloorplanPanel() {
     clearWallEndpointDrag()
     clearWallCurveDrag()
     clearSiteBoundaryInteraction()
-    clearSlabBoundaryInteraction()
-    clearZoneBoundaryInteraction()
     setCursorPoint(null)
   }, [
     clearFencePlacementDraft,
@@ -7736,9 +5954,7 @@ export function FloorplanPanel() {
     clearRoofPlacementDraft,
     clearWallCurveDrag,
     clearSiteBoundaryInteraction,
-    clearSlabBoundaryInteraction,
     clearSlabPlacementDraft,
-    clearZoneBoundaryInteraction,
     clearWallEndpointDrag,
     clearWallPlacementDraft,
     clearZonePlacementDraft,
@@ -7871,7 +6087,22 @@ export function FloorplanPanel() {
     }
 
     scheduleMovingFloorplanNodeRefresh()
-  }, [hasPendingItemMeshFootprints, scheduleMovingFloorplanNodeRefresh])
+  }, [scheduleMovingFloorplanNodeRefresh])
+
+  // Subscribe to the live-transforms store so rotation/position changes that
+  // *don't* go through pointer events still refresh the floorplan — e.g. R/T
+  // keyboard rotation during placement updates `useLiveTransforms` but emits
+  // no grid:move, so without this the floorplan was stale until the user
+  // moved the cursor.
+  useEffect(() => {
+    if (!isItemPlacementPreviewActive) return
+    const unsubscribe = useLiveTransforms.subscribe((state, prev) => {
+      if (state.transforms !== prev.transforms) {
+        scheduleMovingFloorplanNodeRefresh()
+      }
+    })
+    return unsubscribe
+  }, [isItemPlacementPreviewActive, scheduleMovingFloorplanNodeRefresh])
 
   useEffect(() => {
     if (!(movingNode?.type === 'door' || movingNode?.type === 'window')) {
@@ -7965,48 +6196,28 @@ export function FloorplanPanel() {
   }, [movingNode, scheduleMovingFloorplanNodeRefresh])
 
   useEffect(() => {
-    displayGuidesRef.current = displayGuides
-    setSelectionRef.current = setSelection
+    if (movingNode?.type !== 'spawn') {
+      return
+    }
 
-    // Collect all selectable object IDs for select-all functionality
-    const allIds: string[] = []
+    const movingSpawnId = movingNode.id
+    const refreshSpawnPreview = () => {
+      scheduleMovingFloorplanNodeRefresh()
+    }
 
-    // Add guides
-    allIds.push(...displayGuides.map((g) => g.id))
+    refreshSpawnPreview()
 
-    // Add walls
-    allIds.push(...wallPolygons.map(({ wall }) => wall.id))
+    const unsubscribe = useLiveTransforms.subscribe((state, previousState) => {
+      const nextTransform = state.transforms.get(movingSpawnId)
+      const previousTransform = previousState.transforms.get(movingSpawnId)
 
-    // Add items
-    allIds.push(...floorplanItemEntries.map(({ item }) => item.id))
+      if (nextTransform !== previousTransform) {
+        refreshSpawnPreview()
+      }
+    })
 
-    // Add openings
-    allIds.push(...openingsPolygons.map(({ opening }) => opening.id))
-
-    // Add stairs
-    allIds.push(...floorplanStairEntries.map(({ stair }) => stair.id))
-
-    // Add fences
-    allIds.push(...floorplanFenceEntries.map(({ fence }) => fence.id))
-
-    // Add slabs
-    allIds.push(...displaySlabPolygons.map(({ slab }) => slab.id))
-
-    // Add ceilings
-    allIds.push(...ceilingPolygons.map(({ ceiling }) => ceiling.id))
-
-    allSelectableIdsRef.current = allIds
-  }, [
-    displayGuides,
-    setSelection,
-    wallPolygons,
-    floorplanItemEntries,
-    openingsPolygons,
-    floorplanStairEntries,
-    floorplanFenceEntries,
-    displaySlabPolygons,
-    ceilingPolygons,
-  ])
+    return unsubscribe
+  }, [movingNode, scheduleMovingFloorplanNodeRefresh])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -8024,11 +6235,6 @@ export function FloorplanPanel() {
         setShiftPressed(true)
       }
 
-      if ((event.key === 'a' || event.key === 'A') && !event.ctrlKey && !event.metaKey) {
-        event.preventDefault()
-        setSelectionRef.current({ selectedIds: allSelectableIdsRef.current, zoneId: null })
-      }
-
       if (isStairBuildActive && (event.key === 'r' || event.key === 'R')) {
         setStairBuildPreviewRotation((current) => current + Math.PI / 4)
       } else if (isStairBuildActive && (event.key === 't' || event.key === 'T')) {
@@ -8036,7 +6242,9 @@ export function FloorplanPanel() {
       }
 
       if (
-        (movingNode?.type === 'stair' || movingNode?.type === 'item') &&
+        (movingNode?.type === 'stair' ||
+          movingNode?.type === 'item' ||
+          movingNode?.type === 'spawn') &&
         (event.key === 'r' || event.key === 'R' || event.key === 't' || event.key === 'T')
       ) {
         setMovingFloorplanNodeRevision((current) => current + 1)
@@ -8262,6 +6470,7 @@ export function FloorplanPanel() {
             number,
           ],
           scale: nextDraft.scale,
+          scaleReference: transformGuideScaleReference(guide, nextDraft),
         })
       }
 
@@ -8422,7 +6631,7 @@ export function FloorplanPanel() {
     pendingFenceDragRef.current = null
     clearWallEndpointDrag()
     clearWallCurveDrag()
-  }, [clearWallCurveDrag, clearWallEndpointDrag, levelId])
+  }, [clearWallCurveDrag, clearWallEndpointDrag])
 
   useEffect(() => {
     if (shouldShowSiteBoundaryHandles) {
@@ -8431,22 +6640,6 @@ export function FloorplanPanel() {
 
     clearSiteBoundaryInteraction()
   }, [clearSiteBoundaryInteraction, shouldShowSiteBoundaryHandles])
-
-  useEffect(() => {
-    if (shouldShowSlabBoundaryHandles) {
-      return
-    }
-
-    clearSlabBoundaryInteraction()
-  }, [clearSlabBoundaryInteraction, shouldShowSlabBoundaryHandles])
-
-  useEffect(() => {
-    if (shouldShowZoneBoundaryHandles) {
-      return
-    }
-
-    clearZoneBoundaryInteraction()
-  }, [clearZoneBoundaryInteraction, shouldShowZoneBoundaryHandles])
 
   useEffect(() => {
     const dragState = siteVertexDragState
@@ -8553,200 +6746,6 @@ export function FloorplanPanel() {
   ])
 
   useEffect(() => {
-    const dragState = slabVertexDragState
-    if (!dragState) {
-      return
-    }
-
-    const handleWindowPointerMove = (event: PointerEvent) => {
-      if (event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      event.preventDefault()
-
-      const planPoint = getPlanPointFromClientPoint(event.clientX, event.clientY)
-      if (!planPoint) {
-        return
-      }
-
-      const snappedPoint: WallPlanPoint = [snapToHalf(planPoint[0]), snapToHalf(planPoint[1])]
-      setCursorPoint(snappedPoint)
-
-      setSlabBoundaryDraft((currentDraft) => {
-        if (!currentDraft || currentDraft.slabId !== dragState.slabId) {
-          return currentDraft
-        }
-
-        const currentPoint = currentDraft.polygon[dragState.vertexIndex]
-        if (currentPoint && pointsEqual(currentPoint, snappedPoint)) {
-          return currentDraft
-        }
-
-        sfxEmitter.emit('sfx:grid-snap')
-
-        const nextPolygon = [...currentDraft.polygon]
-        nextPolygon[dragState.vertexIndex] = snappedPoint
-
-        return {
-          ...currentDraft,
-          polygon: nextPolygon,
-        }
-      })
-    }
-
-    const commitSlabVertexDrag = (event: PointerEvent) => {
-      if (event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      const draft = slabBoundaryDraftRef.current
-      const slab = slabById.get(dragState.slabId)
-      if (draft && slab && !polygonsEqual(draft.polygon, slab.polygon)) {
-        const suppressClick = (clickEvent: MouseEvent) => {
-          clickEvent.stopImmediatePropagation()
-          clickEvent.preventDefault()
-          window.removeEventListener('click', suppressClick, true)
-        }
-        window.addEventListener('click', suppressClick, true)
-        requestAnimationFrame(() => {
-          window.removeEventListener('click', suppressClick, true)
-        })
-
-        updateNode(draft.slabId, {
-          polygon: draft.polygon,
-        })
-        sfxEmitter.emit('sfx:structure-build')
-      }
-
-      clearSlabBoundaryInteraction()
-      setCursorPoint(null)
-    }
-
-    const cancelSlabVertexDrag = (event: PointerEvent) => {
-      if (event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      clearSlabBoundaryInteraction()
-      setCursorPoint(null)
-    }
-
-    window.addEventListener('pointermove', handleWindowPointerMove)
-    window.addEventListener('pointerup', commitSlabVertexDrag)
-    window.addEventListener('pointercancel', cancelSlabVertexDrag)
-
-    return () => {
-      window.removeEventListener('pointermove', handleWindowPointerMove)
-      window.removeEventListener('pointerup', commitSlabVertexDrag)
-      window.removeEventListener('pointercancel', cancelSlabVertexDrag)
-    }
-  }, [
-    clearSlabBoundaryInteraction,
-    getPlanPointFromClientPoint,
-    slabById,
-    slabVertexDragState,
-    updateNode,
-  ])
-
-  useEffect(() => {
-    const dragState = zoneVertexDragState
-    if (!dragState) {
-      return
-    }
-
-    const handleWindowPointerMove = (event: PointerEvent) => {
-      if (event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      event.preventDefault()
-
-      const planPoint = getPlanPointFromClientPoint(event.clientX, event.clientY)
-      if (!planPoint) {
-        return
-      }
-
-      const snappedPoint: WallPlanPoint = [snapToHalf(planPoint[0]), snapToHalf(planPoint[1])]
-      setCursorPoint(snappedPoint)
-
-      setZoneBoundaryDraft((currentDraft) => {
-        if (!currentDraft || currentDraft.zoneId !== dragState.zoneId) {
-          return currentDraft
-        }
-
-        const currentPoint = currentDraft.polygon[dragState.vertexIndex]
-        if (currentPoint && pointsEqual(currentPoint, snappedPoint)) {
-          return currentDraft
-        }
-
-        sfxEmitter.emit('sfx:grid-snap')
-
-        const nextPolygon = [...currentDraft.polygon]
-        nextPolygon[dragState.vertexIndex] = snappedPoint
-
-        return {
-          ...currentDraft,
-          polygon: nextPolygon,
-        }
-      })
-    }
-
-    const commitZoneVertexDrag = (event: PointerEvent) => {
-      if (event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      const draft = zoneBoundaryDraftRef.current
-      const zone = zoneById.get(dragState.zoneId)
-      if (draft && zone && !polygonsEqual(draft.polygon, zone.polygon)) {
-        const suppressClick = (clickEvent: MouseEvent) => {
-          clickEvent.stopImmediatePropagation()
-          clickEvent.preventDefault()
-          window.removeEventListener('click', suppressClick, true)
-        }
-        window.addEventListener('click', suppressClick, true)
-        requestAnimationFrame(() => {
-          window.removeEventListener('click', suppressClick, true)
-        })
-
-        updateNode(draft.zoneId, {
-          polygon: draft.polygon,
-        })
-        sfxEmitter.emit('sfx:structure-build')
-      }
-
-      clearZoneBoundaryInteraction()
-      setCursorPoint(null)
-    }
-
-    const cancelZoneVertexDrag = (event: PointerEvent) => {
-      if (event.pointerId !== dragState.pointerId) {
-        return
-      }
-
-      clearZoneBoundaryInteraction()
-      setCursorPoint(null)
-    }
-
-    window.addEventListener('pointermove', handleWindowPointerMove)
-    window.addEventListener('pointerup', commitZoneVertexDrag)
-    window.addEventListener('pointercancel', cancelZoneVertexDrag)
-
-    return () => {
-      window.removeEventListener('pointermove', handleWindowPointerMove)
-      window.removeEventListener('pointerup', commitZoneVertexDrag)
-      window.removeEventListener('pointercancel', cancelZoneVertexDrag)
-    }
-  }, [
-    clearZoneBoundaryInteraction,
-    getPlanPointFromClientPoint,
-    updateNode,
-    zoneById,
-    zoneVertexDragState,
-  ])
-
-  useEffect(() => {
     return () => {
       setFloorplanHovered(false)
     }
@@ -8781,7 +6780,7 @@ export function FloorplanPanel() {
 
   const hoveredWallIdRef = useRef<string | null>(null)
   const floorplanGridLocalY = useMemo(() => {
-    if (movingNode?.type === 'item') {
+    if (movingNode?.type === 'item' || movingNode?.type === 'spawn') {
       return movingNode.position[1]
     }
 
@@ -8818,8 +6817,8 @@ export function FloorplanPanel() {
       const snappedPoint = getSnappedFloorplanPoint(planPoint)
       const cos = Math.cos(buildingRotationY)
       const sin = Math.sin(buildingRotationY)
-      const worldX = buildingPosition[0] + snappedPoint[0] * cos - snappedPoint[1] * sin
-      const worldZ = buildingPosition[2] + snappedPoint[0] * sin + snappedPoint[1] * cos
+      const worldX = buildingPosition[0] + snappedPoint[0] * cos + snappedPoint[1] * sin
+      const worldZ = buildingPosition[2] - snappedPoint[0] * sin + snappedPoint[1] * cos
 
       emitter.emit(`grid:${eventType}` as any, {
         nativeEvent: nativeEvent.nativeEvent as any,
@@ -8859,11 +6858,11 @@ export function FloorplanPanel() {
         return
       }
 
-      if (wallEndpointDragRef.current?.pointerId === event.pointerId) {
+      if (elevatorResizeDragState?.pointerId === event.pointerId) {
         return
       }
 
-      if (slabVertexDragState?.pointerId === event.pointerId) {
+      if (wallEndpointDragRef.current?.pointerId === event.pointerId) {
         return
       }
 
@@ -8871,12 +6870,25 @@ export function FloorplanPanel() {
         return
       }
 
-      if (zoneVertexDragState?.pointerId === event.pointerId) {
+      const planPoint = getPlanPointFromClientPoint(event.clientX, event.clientY)
+      if (!planPoint) {
         return
       }
 
-      const planPoint = getPlanPointFromClientPoint(event.clientX, event.clientY)
-      if (!planPoint) {
+      if (referenceScaleDraft) {
+        emitFloorplanGridEvent('move', planPoint, event)
+
+        setCursorPoint((previousPoint) =>
+          previousPoint && pointsEqual(previousPoint, planPoint) ? previousPoint : planPoint,
+        )
+        setReferenceScaleDraft((currentDraft) =>
+          currentDraft
+            ? {
+                ...currentDraft,
+                cursor: planPoint,
+              }
+            : currentDraft,
+        )
         return
       }
 
@@ -8935,20 +6947,21 @@ export function FloorplanPanel() {
         return
       }
 
-      if (isFloorplanGridInteractionActive) {
-        const snappedPoint = emitFloorplanGridEvent('move', planPoint, event)
-        setCursorPoint((previousPoint) =>
-          previousPoint && pointsEqual(previousPoint, snappedPoint) ? previousPoint : snappedPoint,
-        )
-        return
-      }
-
+      // Slab / zone polygon build — local draft state + grid emit, same
+      // reordering rationale as `handleBackgroundPlacementClick`: must
+      // run BEFORE the `isFloorplanGridInteractionActive` catch-all so
+      // the local polygon-draft state actually updates as the cursor
+      // moves (the catch-all would otherwise swallow the move event).
       if (isPolygonBuildActive) {
         const snappedPoint = snapPolygonDraftPoint({
           point: planPoint,
           start: activePolygonDraftPoints[activePolygonDraftPoints.length - 1],
           angleSnap: activePolygonDraftPoints.length > 0 && !shiftPressed,
         })
+
+        // Emit `grid:move` so the registry-driven slab tool also tracks
+        // the cursor (its 3D preview needs it).
+        emitFloorplanGridEvent('move', snappedPoint, event)
 
         setCursorPoint((previousPoint) => {
           const hasChanged = !(previousPoint && pointsEqual(previousPoint, snappedPoint))
@@ -8957,6 +6970,19 @@ export function FloorplanPanel() {
           }
           return snappedPoint
         })
+        return
+      }
+
+      // Wall build also needs to run before the catch-all — see the
+      // wall branch in `handleBackgroundPlacementClick` for the same
+      // restructuring. The wall branch lives further below in this
+      // handler (`if (!isWallBuildActive) ... setDraftEnd(...)`); the
+      // grid emit is inlined there.
+      if (!isWallBuildActive && isFloorplanGridInteractionActive) {
+        const snappedPoint = emitFloorplanGridEvent('move', planPoint, event)
+        setCursorPoint((previousPoint) =>
+          previousPoint && pointsEqual(previousPoint, snappedPoint) ? previousPoint : snappedPoint,
+        )
         return
       }
 
@@ -9016,6 +7042,10 @@ export function FloorplanPanel() {
         angleSnap: Boolean(draftStart) && !shiftPressed,
       })
 
+      // Emit `grid:move` so the registry-driven wall tool's 3D preview
+      // tracks the cursor. The local draftEnd update below is what
+      // drives the 2D draft polygon — both views update in parallel.
+      emitFloorplanGridEvent('move', snappedPoint, event)
       setCursorPoint(snappedPoint)
 
       if (!draftStart) {
@@ -9053,9 +7083,10 @@ export function FloorplanPanel() {
       isPolygonBuildActive,
       isRoofBuildActive,
       isWallBuildActive,
+      referenceScaleDraft,
       roofDraftStart,
+      elevatorResizeDragState,
       siteVertexDragState,
-      slabVertexDragState,
       shiftPressed,
       surfaceSize.height,
       surfaceSize.width,
@@ -9064,7 +7095,6 @@ export function FloorplanPanel() {
       viewBox.width,
       viewport,
       walls,
-      zoneVertexDragState,
     ],
   )
 
@@ -9221,9 +7251,11 @@ export function FloorplanPanel() {
     [clearDraft, draftStart],
   )
   const { getFloorplanHitIdAtPoint, getFloorplanSelectionIdsInBounds } = useFloorplanHitTesting({
-    ceilingPolygons,
+    ceilingPolygons: displayCeilingPolygons,
+    columnPolygons: floorplanColumnEntries,
     displaySlabPolygons,
     displayWallPolygons,
+    floorplanElevatorEntries,
     floorplanItemEntries,
     floorplanOpeningHitTolerance,
     floorplanRoofEntries,
@@ -9279,6 +7311,44 @@ export function FloorplanPanel() {
 
       const planPoint = getPlanPointFromClientPoint(event.clientX, event.clientY)
       if (!planPoint) {
+        return
+      }
+
+      if (referenceScaleDraft) {
+        event.preventDefault()
+        event.stopPropagation()
+
+        emitFloorplanGridEvent('click', planPoint, event)
+
+        if (!referenceScaleDraft.start) {
+          setReferenceScaleDraft({
+            ...referenceScaleDraft,
+            start: planPoint,
+            cursor: planPoint,
+          })
+          setCursorPoint(planPoint)
+          return
+        }
+
+        const measuredLengthUnits = Math.hypot(
+          planPoint[0] - referenceScaleDraft.start[0],
+          planPoint[1] - referenceScaleDraft.start[1],
+        )
+
+        if (measuredLengthUnits < 1e-6) {
+          return
+        }
+
+        setPendingReferenceScale({
+          guideId: referenceScaleDraft.guideId,
+          start: referenceScaleDraft.start,
+          end: planPoint,
+          measuredLengthUnits,
+        })
+        setReferenceScaleValue(formatNumber(measuredLengthUnits, 2))
+        setReferenceScaleUnit(unit === 'imperial' ? 'feet' : 'meters')
+        setReferenceScaleDraft(null)
+        setCursorPoint(null)
         return
       }
 
@@ -9357,12 +7427,14 @@ export function FloorplanPanel() {
       isWallBuildActive,
       levelId,
       levelNode,
+      referenceScaleDraft,
       setSelectedReferenceId,
       setSelection,
       structureLayer,
       getFloorplanHitIdAtPoint,
-      toPoint2D,
+      unit,
       visibleZonePolygons,
+      emitFloorplanGridEvent,
     ],
   )
   const handleBackgroundDoubleClick = useCallback(
@@ -9488,267 +7560,6 @@ export function FloorplanPanel() {
     [setPreviewSelectedIds],
   )
 
-  const syncDeleteHoveredId = useCallback(
-    (nodeId: string | null) => {
-      if (!isDeleteMode) {
-        return
-      }
-
-      useViewer.getState().setHoveredId(nodeId as AnyNodeId | null)
-    },
-    [isDeleteMode],
-  )
-
-  const handleWallHoverChange = useCallback(
-    (wallId: WallNode['id'] | null) => {
-      setHoveredWallId(wallId)
-      syncDeleteHoveredId(wallId)
-    },
-    [syncDeleteHoveredId],
-  )
-  const handleFenceHoverChange = useCallback(
-    (fenceId: FenceNode['id'] | null) => {
-      setHoveredFenceId(fenceId)
-      syncDeleteHoveredId(fenceId)
-    },
-    [syncDeleteHoveredId],
-  )
-
-  const handleOpeningHoverChange = useCallback(
-    (openingId: OpeningNode['id'] | null) => {
-      setHoveredOpeningId(openingId)
-      syncDeleteHoveredId(openingId)
-    },
-    [syncDeleteHoveredId],
-  )
-
-  const handleSlabHoverChange = useCallback(
-    (slabId: SlabNode['id'] | null) => {
-      setHoveredSlabId(slabId)
-      syncDeleteHoveredId(slabId)
-    },
-    [syncDeleteHoveredId],
-  )
-
-  const handleCeilingHoverChange = useCallback(
-    (ceilingId: CeilingNode['id'] | null) => {
-      setHoveredCeilingId(ceilingId)
-      syncDeleteHoveredId(ceilingId)
-    },
-    [syncDeleteHoveredId],
-  )
-
-  const handleItemHoverChange = useCallback(
-    (itemId: ItemNode['id'] | null) => {
-      setHoveredItemId(itemId)
-      syncDeleteHoveredId(itemId)
-    },
-    [syncDeleteHoveredId],
-  )
-
-  const handleStairHoverChange = useCallback(
-    (stairId: StairNode['id'] | null) => {
-      setHoveredStairId(stairId)
-      syncDeleteHoveredId(stairId)
-    },
-    [syncDeleteHoveredId],
-  )
-
-  const handleZoneHoverChange = useCallback(
-    (zoneId: ZoneNodeType['id'] | null) => {
-      setHoveredZoneId(zoneId)
-      syncDeleteHoveredId(zoneId)
-    },
-    [syncDeleteHoveredId],
-  )
-  const handleFloorplanItemHoverEnter = useCallback(
-    (itemId: ItemNode['id']) => {
-      handleFenceHoverChange(null)
-      handleOpeningHoverChange(null)
-      handleWallHoverChange(null)
-      handleSlabHoverChange(null)
-      handleCeilingHoverChange(null)
-      handleStairHoverChange(null)
-      handleZoneHoverChange(null)
-      handleItemHoverChange(itemId)
-    },
-    [
-      handleFenceHoverChange,
-      handleItemHoverChange,
-      handleOpeningHoverChange,
-      handleCeilingHoverChange,
-      handleSlabHoverChange,
-      handleStairHoverChange,
-      handleWallHoverChange,
-      handleZoneHoverChange,
-    ],
-  )
-  const handleFloorplanFenceHoverEnter = useCallback(
-    (fenceId: FenceNode['id']) => {
-      handleItemHoverChange(null)
-      handleOpeningHoverChange(null)
-      handleWallHoverChange(null)
-      handleSlabHoverChange(null)
-      handleCeilingHoverChange(null)
-      handleStairHoverChange(null)
-      handleZoneHoverChange(null)
-      handleFenceHoverChange(fenceId)
-    },
-    [
-      handleFenceHoverChange,
-      handleItemHoverChange,
-      handleOpeningHoverChange,
-      handleCeilingHoverChange,
-      handleSlabHoverChange,
-      handleStairHoverChange,
-      handleWallHoverChange,
-      handleZoneHoverChange,
-    ],
-  )
-  const handleFloorplanStairHoverEnter = useCallback(
-    (stairId: StairNode['id']) => {
-      handleItemHoverChange(null)
-      handleFenceHoverChange(null)
-      handleOpeningHoverChange(null)
-      handleSlabHoverChange(null)
-      handleCeilingHoverChange(null)
-      handleWallHoverChange(null)
-      handleZoneHoverChange(null)
-      handleStairHoverChange(stairId)
-    },
-    [
-      handleFenceHoverChange,
-      handleItemHoverChange,
-      handleOpeningHoverChange,
-      handleCeilingHoverChange,
-      handleSlabHoverChange,
-      handleStairHoverChange,
-      handleWallHoverChange,
-      handleZoneHoverChange,
-    ],
-  )
-
-  const handleWallSelect = useCallback(
-    (wall: WallNode) => {
-      commitFloorplanSelection([wall.id])
-    },
-    [commitFloorplanSelection],
-  )
-
-  const handleWallClick = useCallback(
-    (wall: WallNode, event: ReactMouseEvent<SVGElement>) => {
-      const centerX = (wall.start[0] + wall.end[0]) / 2
-      const centerZ = (wall.start[1] + wall.end[1]) / 2
-      const halfLength = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]) / 2
-      const localY = isOpeningPlacementActive ? floorplanOpeningLocalY : 0
-
-      setSelectedReferenceId(null)
-      emitter.emit('wall:click', {
-        node: wall,
-        position: [centerX, 0, centerZ],
-        localPosition: [halfLength, localY, 0],
-        stopPropagation: () => event.stopPropagation(),
-        nativeEvent: event.nativeEvent as any,
-      } as any)
-    },
-    [floorplanOpeningLocalY, isOpeningPlacementActive, setSelectedReferenceId],
-  )
-
-  const handleWallDoubleClick = useCallback(
-    (wall: WallNode, event: ReactMouseEvent<SVGElement>) => {
-      const centerX = (wall.start[0] + wall.end[0]) / 2
-      const centerZ = (wall.start[1] + wall.end[1]) / 2
-      const halfLength = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]) / 2
-
-      emitter.emit('wall:double-click', {
-        node: wall,
-        position: [centerX, 0, centerZ],
-        localPosition: [halfLength, 0, 0],
-        stopPropagation: () => event.stopPropagation(),
-        nativeEvent: event.nativeEvent as any,
-      } as any)
-      emitter.emit('camera-controls:focus', { nodeId: wall.id })
-    },
-    [],
-  )
-  const handleFenceClick = useCallback(
-    (fence: FenceNode, event: ReactMouseEvent<SVGElement>) => {
-      const centerX = (fence.start[0] + fence.end[0]) / 2
-      const centerZ = (fence.start[1] + fence.end[1]) / 2
-      const halfLength =
-        Math.hypot(fence.end[0] - fence.start[0], fence.end[1] - fence.start[1]) / 2
-
-      setSelectedReferenceId(null)
-      emitter.emit('fence:click', {
-        node: fence,
-        position: [centerX, 0, centerZ],
-        localPosition: [halfLength, 0, 0],
-        stopPropagation: () => event.stopPropagation(),
-        nativeEvent: event.nativeEvent as any,
-      } as any)
-    },
-    [setSelectedReferenceId],
-  )
-  const handleFenceDoubleClick = useCallback(
-    (fence: FenceNode, event: ReactMouseEvent<SVGElement>) => {
-      const centerX = (fence.start[0] + fence.end[0]) / 2
-      const centerZ = (fence.start[1] + fence.end[1]) / 2
-      const halfLength =
-        Math.hypot(fence.end[0] - fence.start[0], fence.end[1] - fence.start[1]) / 2
-
-      emitter.emit('fence:double-click', {
-        node: fence,
-        position: [centerX, 0, centerZ],
-        localPosition: [halfLength, 0, 0],
-        stopPropagation: () => event.stopPropagation(),
-        nativeEvent: event.nativeEvent as any,
-      } as any)
-      emitter.emit('camera-controls:focus', { nodeId: fence.id })
-    },
-    [],
-  )
-  const emitFloorplanNodeClick = useCallback(
-    (
-      nodeId:
-        | ItemNode['id']
-        | OpeningNode['id']
-        | SlabNode['id']
-        | CeilingNode['id']
-        | StairNode['id']
-        | ZoneNodeType['id'],
-      eventType: 'click' | 'double-click',
-      event: ReactMouseEvent<SVGElement>,
-    ) => {
-      const node = useScene.getState().nodes[nodeId as AnyNodeId]
-      if (
-        !(
-          node &&
-          (node.type === 'slab' ||
-            node.type === 'ceiling' ||
-            node.type === 'door' ||
-            node.type === 'window' ||
-            node.type === 'item' ||
-            node.type === 'stair' ||
-            node.type === 'zone')
-        )
-      ) {
-        return
-      }
-
-      setSelectedReferenceId(null)
-      emitter.emit(
-        `${node.type}:${eventType}` as any,
-        {
-          localPosition: [0, 0, 0],
-          nativeEvent: event.nativeEvent as any,
-          node,
-          position: [0, 0, 0],
-          stopPropagation: () => event.stopPropagation(),
-        } as any,
-      )
-    },
-    [setSelectedReferenceId],
-  )
   const handleGuideSelect = useCallback(
     (guideId: GuideNode['id']) => {
       setSelectedReferenceId(guideId)
@@ -9763,7 +7574,7 @@ export function FloorplanPanel() {
       corner: GuideCorner,
       event: ReactPointerEvent<SVGCircleElement>,
     ) => {
-      if (event.button !== 0 || !canInteractWithGuides) {
+      if (event.button !== 0 || !canInteractWithGuides || guideUi[guide.id]?.locked === true) {
         return
       }
 
@@ -9779,7 +7590,7 @@ export function FloorplanPanel() {
       handleGuideSelect(guide.id)
 
       const centerSvg = getGuideCenterSvgPoint(guide)
-      const rotationSvg = -guide.rotation[1]
+      const rotationSvg = getGuideSvgRotation(guide.rotation[1])
       const width = getGuideWidth(guide.scale)
       const height = getGuideHeight(width, aspectRatio)
       const [cornerOffsetX, cornerOffsetY] = getGuideCornerLocalOffset(width, height, corner)
@@ -9822,11 +7633,16 @@ export function FloorplanPanel() {
       guideTransformDraftRef.current = nextDraft
       setGuideTransformDraft(nextDraft)
     },
-    [canInteractWithGuides, handleGuideSelect, theme],
+    [canInteractWithGuides, guideUi, handleGuideSelect, theme],
   )
   const handleGuideTranslateStart = useCallback(
     (guide: GuideNode, event: ReactPointerEvent<SVGRectElement>) => {
-      if (event.button !== 0 || !canInteractWithGuides || selectedGuideId !== guide.id) {
+      if (
+        event.button !== 0 ||
+        !canInteractWithGuides ||
+        selectedGuideId !== guide.id ||
+        guideUi[guide.id]?.locked === true
+      ) {
         return
       }
 
@@ -9849,7 +7665,7 @@ export function FloorplanPanel() {
         centerSvg,
         oppositeCornerSvg: null,
         pointerOffsetSvg: subtractSvgPoints(svgPoint, centerSvg),
-        rotationSvg: -guide.rotation[1],
+        rotationSvg: getGuideSvgRotation(guide.rotation[1]),
         cornerBaseAngle: 0,
         scale: guide.scale,
       }
@@ -9867,756 +7683,9 @@ export function FloorplanPanel() {
       guideTransformDraftRef.current = nextDraft
       setGuideTransformDraft(nextDraft)
     },
-    [canInteractWithGuides, getSvgPointFromClientPoint, selectedGuideId],
+    [canInteractWithGuides, getSvgPointFromClientPoint, guideUi, selectedGuideId],
   )
 
-  const handleOpeningSelect = useCallback(
-    (openingId: OpeningNode['id'], event: ReactMouseEvent<SVGElement>) => {
-      emitFloorplanNodeClick(openingId, 'click', event)
-    },
-    [emitFloorplanNodeClick],
-  )
-  const handleOpeningPointerDown = useCallback(
-    (openingId: OpeningNode['id'], event: ReactPointerEvent<SVGElement>) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      const opening = selectedOpeningEntry?.opening
-      if (!opening || opening.id !== openingId) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-
-      // Suppress the click event that follows this pointer interaction so it
-      // doesn't re-select or interfere with placement.
-      const suppressClick = (clickEvent: MouseEvent) => {
-        clickEvent.stopImmediatePropagation()
-        clickEvent.preventDefault()
-        window.removeEventListener('click', suppressClick, true)
-      }
-      window.addEventListener('click', suppressClick, true)
-      requestAnimationFrame(() => {
-        window.removeEventListener('click', suppressClick, true)
-      })
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingNode(opening)
-      setSelection({ selectedIds: [] })
-    },
-    [selectedOpeningEntry, setMovingNode, setSelection],
-  )
-  const handleSlabSelect = useCallback(
-    (slabId: SlabNode['id'], event: ReactMouseEvent<SVGElement>) => {
-      emitFloorplanNodeClick(slabId, 'click', event)
-    },
-    [emitFloorplanNodeClick],
-  )
-  const handleCeilingSelect = useCallback(
-    (ceilingId: CeilingNode['id'], event: ReactMouseEvent<SVGElement>) => {
-      emitFloorplanNodeClick(ceilingId, 'click', event)
-    },
-    [emitFloorplanNodeClick],
-  )
-  const handleZoneSelect = useCallback(
-    (zoneId: ZoneNodeType['id'], event: ReactMouseEvent<SVGElement>) => {
-      emitFloorplanNodeClick(zoneId, 'click', event)
-    },
-    [emitFloorplanNodeClick],
-  )
-  const handleItemSelect = useCallback(
-    (itemId: ItemNode['id'], event: ReactMouseEvent<SVGElement>) => {
-      emitFloorplanNodeClick(itemId, 'click', event)
-    },
-    [emitFloorplanNodeClick],
-  )
-  const handleStairSelect = useCallback(
-    (stairId: StairNode['id'], event: ReactMouseEvent<SVGElement>) => {
-      emitFloorplanNodeClick(stairId, 'click', event)
-    },
-    [emitFloorplanNodeClick],
-  )
-  const handleZoneLabelClick = useCallback(
-    (zoneId: ZoneNodeType['id'], _event: ReactMouseEvent<SVGElement>) => {
-      const currentZoneId = useViewer.getState().selection.zoneId
-      if (currentZoneId === zoneId) {
-        // Already selected → enter text editing (second click)
-        emitter.emit('zone:edit-label' as any, { zoneId })
-        return
-      }
-      // Not selected → select zone + switch to zone mode
-      useEditor.getState().setPhase('structure')
-      useEditor.getState().setStructureLayer('zones')
-      useEditor.getState().setMode('select')
-      setSelection({ zoneId })
-    },
-    [setSelection],
-  )
-  const handleSlabDoubleClick = useCallback((slab: SlabNode) => {
-    emitter.emit('camera-controls:focus', { nodeId: slab.id })
-  }, [])
-  const handleCeilingDoubleClick = useCallback((ceiling: CeilingNode) => {
-    emitter.emit('camera-controls:focus', { nodeId: ceiling.id })
-  }, [])
-  const handleOpeningDoubleClick = useCallback((opening: OpeningNode) => {
-    emitter.emit('camera-controls:focus', { nodeId: opening.id })
-  }, [])
-  const handleItemDoubleClick = useCallback(
-    (item: ItemNode, event: ReactMouseEvent<SVGElement>) => {
-      emitFloorplanNodeClick(item.id, 'double-click', event)
-      emitter.emit('camera-controls:focus', { nodeId: item.id })
-    },
-    [emitFloorplanNodeClick],
-  )
-  const handleItemPointerDown = useCallback(
-    (itemId: ItemNode['id'], event: ReactPointerEvent<SVGElement>) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      const item = selectedItemEntry?.item
-      if (!item || item.id !== itemId) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-
-      // Suppress the click event that follows this pointer interaction so it
-      // doesn't re-select or interfere with placement.
-      const suppressClick = (clickEvent: MouseEvent) => {
-        clickEvent.stopImmediatePropagation()
-        clickEvent.preventDefault()
-        window.removeEventListener('click', suppressClick, true)
-      }
-      window.addEventListener('click', suppressClick, true)
-      requestAnimationFrame(() => {
-        window.removeEventListener('click', suppressClick, true)
-      })
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingNode(item)
-      setSelection({ selectedIds: [] })
-    },
-    [selectedItemEntry, setMovingNode, setSelection],
-  )
-  const handleSelectedItemMove = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const item = selectedItemEntry?.item
-      if (!item) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingNode(item)
-      setSelection({ selectedIds: [] })
-    },
-    [selectedItemEntry, setMovingNode, setSelection],
-  )
-  const duplicateSelectedItem = useCallback(() => {
-    const item = selectedItemEntry?.item
-    if (!item) {
-      return
-    }
-
-    sfxEmitter.emit('sfx:item-pick')
-
-    const cloned = structuredClone(item) as Record<string, unknown>
-    delete cloned.id
-    cloned.metadata = {
-      ...(typeof cloned.metadata === 'object' && cloned.metadata !== null ? cloned.metadata : {}),
-      isNew: true,
-    }
-    cloned.children = []
-
-    try {
-      const duplicate = ItemNodeSchema.parse(cloned)
-      setMovingNode(duplicate)
-      setSelection({ selectedIds: [] })
-    } catch (error) {
-      console.error('Failed to duplicate item', error)
-    }
-  }, [selectedItemEntry, setMovingNode, setSelection])
-  const handleSelectedItemDuplicate = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-      duplicateSelectedItem()
-    },
-    [duplicateSelectedItem],
-  )
-  const handleSelectedItemDelete = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const item = selectedItemEntry?.item
-      if (!item) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-delete')
-      deleteNode(item.id as AnyNodeId)
-      setSelection({ selectedIds: [] })
-    },
-    [deleteNode, selectedItemEntry, setSelection],
-  )
-  const handleSelectedWallMove = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const wall = selectedWallEntry?.wall
-      if (!wall) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingNode(wall)
-      setSelection({ selectedIds: [] })
-    },
-    [selectedWallEntry, setMovingNode, setSelection],
-  )
-  const handleSelectedWallDelete = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const wall = selectedWallEntry?.wall
-      if (!wall) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-delete')
-      deleteNode(wall.id as AnyNodeId)
-      setSelection({ selectedIds: [] })
-    },
-    [deleteNode, selectedWallEntry, setSelection],
-  )
-  const handleSelectedSlabMove = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const slab = selectedSlabEntry?.slab
-      if (!slab) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingNode(slab)
-      setSelection({ selectedIds: [] })
-    },
-    [selectedSlabEntry, setMovingNode, setSelection],
-  )
-  const handleSelectedSlabDelete = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const slab = selectedSlabEntry?.slab
-      if (!slab) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-delete')
-      deleteNode(slab.id as AnyNodeId)
-      setSelection({ selectedIds: [] })
-    },
-    [deleteNode, selectedSlabEntry, setSelection],
-  )
-  const handleSelectedCeilingMove = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const ceiling = selectedCeilingEntry?.ceiling
-      if (!ceiling) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingNode(ceiling)
-      setSelection({ selectedIds: [] })
-    },
-    [selectedCeilingEntry, setMovingNode, setSelection],
-  )
-  const handleSelectedCeilingDelete = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const ceiling = selectedCeilingEntry?.ceiling
-      if (!ceiling) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-delete')
-      deleteNode(ceiling.id as AnyNodeId)
-      setSelection({ selectedIds: [] })
-    },
-    [deleteNode, selectedCeilingEntry, setSelection],
-  )
-  const handleSelectedFenceMove = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const fence = selectedFenceEntry?.fence
-      if (!fence) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingNode(fence)
-      setSelection({ selectedIds: [] })
-    },
-    [selectedFenceEntry, setMovingNode, setSelection],
-  )
-  const handleSelectedFenceDelete = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const fence = selectedFenceEntry?.fence
-      if (!fence) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-delete')
-      deleteNode(fence.id as AnyNodeId)
-      setSelection({ selectedIds: [] })
-    },
-    [deleteNode, selectedFenceEntry, setSelection],
-  )
-  const handleFencePointerDown = useCallback(
-    (fenceId: FenceNode['id'], event: ReactPointerEvent<SVGElement>) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      const fence = selectedFenceEntry?.fence
-      if (!fence || fence.id !== fenceId) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-
-      pendingFenceDragRef.current = {
-        pointerId: event.pointerId,
-        fenceId,
-        startClientX: event.clientX,
-        startClientY: event.clientY,
-      }
-    },
-    [selectedFenceEntry],
-  )
-  const handleFenceEndpointPointerDown = useCallback(
-    (fence: FenceNode, endpoint: WallEndpoint, event: ReactPointerEvent<SVGCircleElement>) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-      pendingFenceDragRef.current = null
-      setHoveredEndpointId(null)
-
-      if (mode !== 'select') {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingFenceEndpoint({ fence, endpoint })
-    },
-    [mode, setMovingFenceEndpoint],
-  )
-  const handleStairDoubleClick = useCallback(
-    (stair: StairNode, event: ReactMouseEvent<SVGElement>) => {
-      emitFloorplanNodeClick(stair.id, 'double-click', event)
-      emitter.emit('camera-controls:focus', { nodeId: stair.id })
-    },
-    [emitFloorplanNodeClick],
-  )
-  const handleStairPointerDown = useCallback(
-    (stairId: StairNode['id'], event: ReactPointerEvent<SVGElement>) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      const stair = selectedStairEntry?.stair
-      if (!stair || stair.id !== stairId) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-
-      const suppressClick = (clickEvent: MouseEvent) => {
-        clickEvent.stopImmediatePropagation()
-        clickEvent.preventDefault()
-        window.removeEventListener('click', suppressClick, true)
-      }
-      window.addEventListener('click', suppressClick, true)
-      requestAnimationFrame(() => {
-        window.removeEventListener('click', suppressClick, true)
-      })
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingNode(stair)
-      setSelection({ selectedIds: [] })
-    },
-    [selectedStairEntry, setMovingNode, setSelection],
-  )
-  const handleSelectedOpeningMove = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const opening = selectedOpeningEntry?.opening
-      if (!opening) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingNode(opening)
-      setSelection({ selectedIds: [] })
-    },
-    [selectedOpeningEntry, setMovingNode, setSelection],
-  )
-  const duplicateSelectedOpening = useCallback(() => {
-    const opening = selectedOpeningEntry?.opening
-    if (!opening?.parentId) {
-      return
-    }
-
-    sfxEmitter.emit('sfx:item-pick')
-    useScene.temporal.getState().pause()
-
-    const cloned = structuredClone(opening) as Record<string, unknown>
-    delete cloned.id
-    cloned.metadata = {
-      ...(typeof cloned.metadata === 'object' && cloned.metadata !== null ? cloned.metadata : {}),
-      isNew: true,
-    }
-
-    const duplicate = opening.type === 'door' ? DoorNode.parse(cloned) : WindowNode.parse(cloned)
-
-    useScene.getState().createNode(duplicate, opening.parentId as AnyNodeId)
-    setMovingNode(duplicate)
-    setSelection({ selectedIds: [] })
-  }, [selectedOpeningEntry, setMovingNode, setSelection])
-  const handleSelectedOpeningDuplicate = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-      duplicateSelectedOpening()
-    },
-    [duplicateSelectedOpening],
-  )
-  const handleSelectedOpeningDelete = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const opening = selectedOpeningEntry?.opening
-      if (!opening) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-delete')
-      deleteNode(opening.id as AnyNodeId)
-      if (opening.parentId) {
-        useScene.getState().dirtyNodes.add(opening.parentId as AnyNodeId)
-      }
-      setSelection({ selectedIds: [] })
-    },
-    [deleteNode, selectedOpeningEntry, setSelection],
-  )
-  const handleSelectedStairMove = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const stair = selectedStairEntry?.stair
-      if (!stair) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingNode(stair)
-      setSelection({ selectedIds: [] })
-    },
-    [selectedStairEntry, setMovingNode, setSelection],
-  )
-  const duplicateSelectedStair = useCallback(() => {
-    const stair = selectedStairEntry?.stair
-    if (!stair) {
-      return
-    }
-
-    sfxEmitter.emit('sfx:item-pick')
-    useScene.temporal.getState().pause()
-
-    try {
-      duplicateStairSubtree(stair.id as AnyNodeId, { mode: 'move' })
-    } catch (error) {
-      console.error('Failed to duplicate stair', error)
-    }
-  }, [selectedStairEntry, setSelection])
-  const handleSelectedStairDuplicate = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-      duplicateSelectedStair()
-    },
-    [duplicateSelectedStair],
-  )
-  const handleSelectedStairDelete = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const stair = selectedStairEntry?.stair
-      if (!stair) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-delete')
-      deleteNode(stair.id as AnyNodeId)
-      if (stair.parentId) {
-        useScene.getState().dirtyNodes.add(stair.parentId as AnyNodeId)
-      }
-      setSelection({ selectedIds: [] })
-    },
-    [deleteNode, selectedStairEntry, setSelection],
-  )
-  const handleSelectedRoofMove = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const roof = selectedRoofEntry?.roof
-      if (!roof) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-pick')
-      setMovingNode(roof)
-      setSelection({ selectedIds: [] })
-    },
-    [selectedRoofEntry, setMovingNode, setSelection],
-  )
-  const duplicateSelectedRoof = useCallback(() => {
-    const roof = selectedRoofEntry?.roof
-    if (!roof) {
-      return
-    }
-
-    sfxEmitter.emit('sfx:item-pick')
-
-    try {
-      duplicateRoofSubtree(roof.id as AnyNodeId, { mode: 'move' })
-    } catch (error) {
-      console.error('Failed to duplicate roof', error)
-    }
-  }, [selectedRoofEntry])
-  const handleSelectedRoofDuplicate = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-      duplicateSelectedRoof()
-    },
-    [duplicateSelectedRoof],
-  )
-  const handleSelectedRoofDelete = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      event.stopPropagation()
-
-      const roof = selectedRoofEntry?.roof
-      if (!roof) {
-        return
-      }
-
-      sfxEmitter.emit('sfx:item-delete')
-      deleteNode(roof.id as AnyNodeId)
-      setSelection({ selectedIds: [] })
-    },
-    [deleteNode, selectedRoofEntry, setSelection],
-  )
-
-  const handleWallEndpointPointerDown = useCallback(
-    (wall: WallNode, endpoint: WallEndpoint, event: ReactPointerEvent<SVGCircleElement>) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-      setHoveredEndpointId(null)
-
-      const movingPoint = endpoint === 'start' ? wall.start : wall.end
-
-      if (isWallBuildActive) {
-        handleWallPlacementPoint(movingPoint)
-        return
-      }
-
-      if (mode !== 'select') {
-        return
-      }
-
-      clearWallPlacementDraft()
-      handleWallSelect(wall)
-
-      const fixedPoint = endpoint === 'start' ? wall.end : wall.start
-      const originalStart = [...wall.start] as WallPlanPoint
-      const originalEnd = [...wall.end] as WallPlanPoint
-      const linkedWalls = getLinkedWallSnapshots(walls, wall.id, originalStart, originalEnd)
-
-      wallEndpointDragRef.current = {
-        pointerId: event.pointerId,
-        wallId: wall.id,
-        endpoint,
-        fixedPoint,
-        currentPoint: movingPoint,
-        originalStart,
-        originalEnd,
-        linkedWalls,
-      }
-
-      setWallEndpointDraft(
-        buildWallEndpointDraft(wall.id, endpoint, fixedPoint, movingPoint, linkedWalls),
-      )
-      setCursorPoint(movingPoint)
-    },
-    [
-      clearWallPlacementDraft,
-      handleWallPlacementPoint,
-      handleWallSelect,
-      isWallBuildActive,
-      mode,
-      walls,
-    ],
-  )
-  const handleWallCurvePointerDown = useCallback(
-    (wall: WallNode, event: ReactPointerEvent<SVGCircleElement>) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-      setHoveredWallCurveHandleId(null)
-
-      if (isWallBuildActive || mode !== 'select') {
-        return
-      }
-
-      clearWallPlacementDraft()
-      handleWallSelect(wall)
-      clearWallEndpointDrag()
-
-      const currentCurveOffset = normalizeWallCurveOffset(wall, wall.curveOffset ?? 0)
-      wallCurveDragRef.current = {
-        pointerId: event.pointerId,
-        wallId: wall.id,
-        currentCurveOffset,
-      }
-      setWallCurveDraft({
-        wallId: wall.id,
-        curveOffset: currentCurveOffset,
-      })
-      const center = getWallMidpointHandlePoint(wall)
-      setCursorPoint([center.x, center.y])
-    },
-    [clearWallEndpointDrag, clearWallPlacementDraft, handleWallSelect, isWallBuildActive, mode],
-  )
-  const handleSlabVertexPointerDown = useCallback(
-    (slabId: SlabNode['id'], vertexIndex: number, event: ReactPointerEvent<SVGCircleElement>) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-      setHoveredSlabHandleId(null)
-
-      const slabEntry = displaySlabPolygons.find(({ slab }) => slab.id === slabId)
-      const vertexPoint = slabEntry?.polygon[vertexIndex]
-      if (!(slabEntry && vertexPoint)) {
-        return
-      }
-
-      setSlabBoundaryDraft({
-        slabId,
-        polygon: slabEntry.polygon.map(toWallPlanPoint),
-      })
-      setSlabVertexDragState({
-        pointerId: event.pointerId,
-        slabId,
-        vertexIndex,
-      })
-      setCursorPoint(toWallPlanPoint(vertexPoint))
-    },
-    [displaySlabPolygons],
-  )
-  const handleSlabVertexDoubleClick = useCallback(
-    (slabId: SlabNode['id'], vertexIndex: number, event: ReactPointerEvent<SVGCircleElement>) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-
-      const slab = slabById.get(slabId)
-      if (!(slab && slab.polygon.length > 3)) {
-        return
-      }
-
-      slabBoundaryDraftRef.current = null
-      clearSlabBoundaryInteraction()
-
-      updateNode(slabId, {
-        polygon: slab.polygon.filter((_, index) => index !== vertexIndex),
-      })
-    },
-    [clearSlabBoundaryInteraction, slabById, updateNode],
-  )
-  const handleSlabMidpointPointerDown = useCallback(
-    (slabId: SlabNode['id'], edgeIndex: number, event: ReactPointerEvent<SVGCircleElement>) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-      setHoveredSlabHandleId(null)
-
-      const slabEntry = displaySlabPolygons.find(({ slab }) => slab.id === slabId)
-      if (!slabEntry) {
-        return
-      }
-
-      const basePolygon = slabEntry.polygon.map(toWallPlanPoint)
-      const startPoint = basePolygon[edgeIndex]
-      const endPoint = basePolygon[(edgeIndex + 1) % basePolygon.length]
-      if (!(startPoint && endPoint)) {
-        return
-      }
-
-      const insertedPoint: WallPlanPoint = [
-        (startPoint[0] + endPoint[0]) / 2,
-        (startPoint[1] + endPoint[1]) / 2,
-      ]
-      const insertIndex = edgeIndex + 1
-      const nextPolygon = [
-        ...basePolygon.slice(0, insertIndex),
-        insertedPoint,
-        ...basePolygon.slice(insertIndex),
-      ]
-
-      setSlabBoundaryDraft({
-        slabId,
-        polygon: nextPolygon,
-      })
-      setSlabVertexDragState({
-        pointerId: event.pointerId,
-        slabId,
-        vertexIndex: insertIndex,
-      })
-      setCursorPoint(insertedPoint)
-    },
-    [displaySlabPolygons],
-  )
   const handleSiteVertexPointerDown = useCallback(
     (siteId: SiteNode['id'], vertexIndex: number, event: ReactPointerEvent<SVGCircleElement>) => {
       if (event.button !== 0) {
@@ -10719,153 +7788,17 @@ export function FloorplanPanel() {
     },
     [displaySitePolygon],
   )
-  const handleZoneVertexPointerDown = useCallback(
-    (
-      zoneId: ZoneNodeType['id'],
-      vertexIndex: number,
-      event: ReactPointerEvent<SVGCircleElement>,
-    ) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-      setHoveredZoneHandleId(null)
-
-      const zoneEntry = displayZonePolygons.find(({ zone }) => zone.id === zoneId)
-      const vertexPoint = zoneEntry?.polygon[vertexIndex]
-      if (!(zoneEntry && vertexPoint)) {
-        return
-      }
-
-      setZoneBoundaryDraft({
-        zoneId,
-        polygon: zoneEntry.polygon.map(toWallPlanPoint),
-      })
-      setZoneVertexDragState({
-        pointerId: event.pointerId,
-        zoneId,
-        vertexIndex,
-      })
-      setCursorPoint(toWallPlanPoint(vertexPoint))
-    },
-    [displayZonePolygons],
-  )
-  const handleZoneVertexDoubleClick = useCallback(
-    (
-      zoneId: ZoneNodeType['id'],
-      vertexIndex: number,
-      event: ReactPointerEvent<SVGCircleElement>,
-    ) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-
-      const zone = zoneById.get(zoneId)
-      if (!(zone && zone.polygon.length > 3)) {
-        return
-      }
-
-      zoneBoundaryDraftRef.current = null
-      clearZoneBoundaryInteraction()
-
-      updateNode(zoneId, {
-        polygon: zone.polygon.filter((_, index) => index !== vertexIndex),
-      })
-    },
-    [clearZoneBoundaryInteraction, updateNode, zoneById],
-  )
-  const handleZoneMidpointPointerDown = useCallback(
-    (zoneId: ZoneNodeType['id'], edgeIndex: number, event: ReactPointerEvent<SVGCircleElement>) => {
-      if (event.button !== 0) {
-        return
-      }
-
-      event.preventDefault()
-      event.stopPropagation()
-      setHoveredZoneHandleId(null)
-
-      const zoneEntry = displayZonePolygons.find(({ zone }) => zone.id === zoneId)
-      if (!zoneEntry) {
-        return
-      }
-
-      const basePolygon = zoneEntry.polygon.map(toWallPlanPoint)
-      const startPoint = basePolygon[edgeIndex]
-      const endPoint = basePolygon[(edgeIndex + 1) % basePolygon.length]
-      if (!(startPoint && endPoint)) {
-        return
-      }
-
-      const insertedPoint: WallPlanPoint = [
-        (startPoint[0] + endPoint[0]) / 2,
-        (startPoint[1] + endPoint[1]) / 2,
-      ]
-      const insertIndex = edgeIndex + 1
-      const nextPolygon = [
-        ...basePolygon.slice(0, insertIndex),
-        insertedPoint,
-        ...basePolygon.slice(insertIndex),
-      ]
-
-      setZoneBoundaryDraft({
-        zoneId,
-        polygon: nextPolygon,
-      })
-      setZoneVertexDragState({
-        pointerId: event.pointerId,
-        zoneId,
-        vertexIndex: insertIndex,
-      })
-      setCursorPoint(insertedPoint)
-    },
-    [displayZonePolygons],
-  )
 
   const handlePointerLeave = useCallback(() => {
-    if (
-      !(
-        panStateRef.current ||
-        wallEndpointDragRef.current ||
-        siteVertexDragState ||
-        slabVertexDragState ||
-        zoneVertexDragState
-      )
-    ) {
+    if (!(panStateRef.current || wallEndpointDragRef.current || siteVertexDragState)) {
       setCursorPoint(null)
     }
-    handleOpeningHoverChange(null)
-    handleItemHoverChange(null)
-    handleWallHoverChange(null)
-    handleSlabHoverChange(null)
-    handleCeilingHoverChange(null)
-    handleStairHoverChange(null)
-    handleZoneHoverChange(null)
-    setHoveredEndpointId(null)
     setHoveredSiteHandleId(null)
-    setHoveredSlabHandleId(null)
-    setHoveredZoneHandleId(null)
     if (hoveredWallIdRef.current) {
       emitFloorplanWallLeave(hoveredWallIdRef.current)
       hoveredWallIdRef.current = null
     }
-  }, [
-    emitFloorplanWallLeave,
-    handleCeilingHoverChange,
-    handleItemHoverChange,
-    handleOpeningHoverChange,
-    handleSlabHoverChange,
-    handleStairHoverChange,
-    handleWallHoverChange,
-    handleZoneHoverChange,
-    siteVertexDragState,
-    slabVertexDragState,
-    zoneVertexDragState,
-  ])
+  }, [emitFloorplanWallLeave, siteVertexDragState])
 
   // Lightweight flag that mirrors the conditions under which
   // FloorplanCursorIndicatorOverlay renders — used to gate cursor-position
@@ -10883,10 +7816,9 @@ export function FloorplanPanel() {
         hasFloorplanCursorIndicator &&
         !panStateRef.current &&
         !guideInteractionRef.current &&
+        !elevatorResizeDragState &&
         !wallEndpointDragRef.current &&
-        !siteVertexDragState &&
-        !slabVertexDragState &&
-        !zoneVertexDragState
+        !siteVertexDragState
       ) {
         const rect = event.currentTarget.getBoundingClientRect()
         const nextPosition = {
@@ -10908,13 +7840,7 @@ export function FloorplanPanel() {
 
       handlePointerMove(event)
     },
-    [
-      handlePointerMove,
-      hasFloorplanCursorIndicator,
-      siteVertexDragState,
-      slabVertexDragState,
-      zoneVertexDragState,
-    ],
+    [handlePointerMove, hasFloorplanCursorIndicator, elevatorResizeDragState, siteVertexDragState],
   )
 
   const handleSvgPointerLeave = useCallback(() => {
@@ -10945,13 +7871,6 @@ export function FloorplanPanel() {
         })
       }
       setCursorPoint(snappedPoint)
-      handleItemHoverChange(null)
-      handleOpeningHoverChange(null)
-      handleWallHoverChange(null)
-      handleSlabHoverChange(null)
-      handleStairHoverChange(null)
-      handleZoneHoverChange(null)
-      setHoveredEndpointId(null)
       floorplanMarqueeSnapPointRef.current = snappedPoint
       syncPreviewSelectedIds([])
       setFloorplanMarqueeState({
@@ -10964,16 +7883,7 @@ export function FloorplanPanel() {
 
       event.currentTarget.setPointerCapture(event.pointerId)
     },
-    [
-      getPlanPointFromClientPoint,
-      handleItemHoverChange,
-      handleOpeningHoverChange,
-      handleSlabHoverChange,
-      handleStairHoverChange,
-      handleWallHoverChange,
-      handleZoneHoverChange,
-      syncPreviewSelectedIds,
-    ],
+    [getPlanPointFromClientPoint, syncPreviewSelectedIds],
   )
 
   const handleMarqueePointerMove = useCallback(
@@ -11127,20 +8037,7 @@ export function FloorplanPanel() {
     }
 
     setFloorplanCursorPosition(null)
-    handleOpeningHoverChange(null)
-    handleWallHoverChange(null)
-    handleSlabHoverChange(null)
-    handleZoneHoverChange(null)
-    setHoveredEndpointId(null)
-  }, [
-    handleOpeningHoverChange,
-    handleSlabHoverChange,
-    handleWallHoverChange,
-    handleZoneHoverChange,
-    isMarqueeSelectionToolActive,
-    mode,
-    syncPreviewSelectedIds,
-  ])
+  }, [isMarqueeSelectionToolActive, mode, syncPreviewSelectedIds])
 
   useEffect(() => {
     if (mode !== 'delete') {
@@ -11280,37 +8177,13 @@ export function FloorplanPanel() {
     setStructureLayer,
     site,
   ])
-  const hasDuplicatableFloorplanSelection = Boolean(
-    selectedItemEntry || selectedOpeningEntry || selectedStairEntry || selectedRoofEntry,
-  )
-  const handleDuplicateFloorplanSelection = useCallback(() => {
-    if (selectedOpeningEntry) {
-      duplicateSelectedOpening()
-      return
-    }
-    if (selectedItemEntry) {
-      duplicateSelectedItem()
-      return
-    }
-    if (selectedStairEntry) {
-      duplicateSelectedStair()
-      return
-    }
-    if (selectedRoofEntry) {
-      duplicateSelectedRoof()
-    }
-  }, [
-    duplicateSelectedItem,
-    duplicateSelectedOpening,
-    duplicateSelectedRoof,
-    duplicateSelectedStair,
-    selectedItemEntry,
-    selectedOpeningEntry,
-    selectedRoofEntry,
-    selectedStairEntry,
-  ])
   const activeDraftAnchorPoint =
-    draftStart ?? fenceDraftStart ?? roofDraftStart ?? activePolygonDraftPoints[0] ?? null
+    referenceScaleDraft?.start ??
+    draftStart ??
+    fenceDraftStart ??
+    roofDraftStart ??
+    activePolygonDraftPoints[0] ??
+    null
   const floorplanCursorColor =
     mode === 'delete'
       ? palette.deleteStroke
@@ -11319,6 +8192,25 @@ export function FloorplanPanel() {
         : activeDraftAnchorPoint
           ? palette.draftStroke
           : palette.cursor
+  const pendingReferenceDisplayLength = Number(referenceScaleValue)
+  const pendingReferenceRealLengthMeters =
+    pendingReferenceScale && pendingReferenceDisplayLength > 0
+      ? convertReferenceLengthToMeters(pendingReferenceDisplayLength, referenceScaleUnit)
+      : null
+  const pendingReferenceMetersPerUnit =
+    pendingReferenceScale && pendingReferenceRealLengthMeters
+      ? pendingReferenceRealLengthMeters / pendingReferenceScale.measuredLengthUnits
+      : null
+  const pendingReferenceImageScaleFactor =
+    pendingReferenceScale && pendingReferenceRealLengthMeters
+      ? pendingReferenceRealLengthMeters / pendingReferenceScale.measuredLengthUnits
+      : null
+  const referenceScaleInputError =
+    referenceScaleValue.trim() === ''
+      ? 'Enter the real length of the line.'
+      : pendingReferenceDisplayLength > 0
+        ? null
+        : 'Length must be greater than 0.'
   return (
     <div
       className="pointer-events-auto flex h-full w-full flex-col overflow-hidden bg-background/95"
@@ -11330,24 +8222,139 @@ export function FloorplanPanel() {
       ref={containerRef}
     >
       <FloorplanSiteKeyHandler onRestoreGroundLevel={restoreGroundLevelStructureSelection} />
-      <FloorplanDuplicateHotkey
-        hasDuplicatable={hasDuplicatableFloorplanSelection}
-        onDuplicateSelected={handleDuplicateFloorplanSelection}
-      />
       <div className="relative min-h-0 flex-1" ref={viewportHostRef}>
-        {/* Background reference layer - screen-space overlay, viewport-fixed, selectable */}
-        {displayGuides.filter((g) => g.isBackground).length > 0 && (
-          <div className="absolute inset-0 overflow-hidden" style={{ zIndex: 0 }}>
-            {displayGuides
-              .filter((g) => g.isBackground)
-              .map((guide) => (
-                <BackgroundGuideOverlayElement
-                  key={guide.id}
-                  guide={guide}
-                  onSelect={handleGuideSelect}
-                />
-              ))}
+        <Editor2dFloorplanCursorIndicatorOverlay
+          cursorAnchorPosition={floorplanCursorAnchorPosition}
+          cursorColor={floorplanCursorColor}
+          cursorPosition={floorplanCursorPosition}
+          floorplanSelectionTool={floorplanSelectionTool}
+          indicatorBadgeOffsetX={FLOORPLAN_CURSOR_BADGE_OFFSET_X}
+          indicatorBadgeOffsetY={FLOORPLAN_CURSOR_BADGE_OFFSET_Y}
+          indicatorLineHeight={FLOORPLAN_CURSOR_INDICATOR_LINE_HEIGHT}
+          isPanning={isPanning}
+          movingOpeningType={movingOpeningType}
+        />
+        {showGuides && canInteractWithGuides && selectedGuide && (
+          <FloorplanGuideHandleHint
+            anchor={guideHandleHintAnchor}
+            isDarkMode={theme === 'dark'}
+            isMacPlatform={isMacPlatform}
+            rotationModifierPressed={rotationModifierPressed}
+          />
+        )}
+        {/* Floating Move / Duplicate / Delete buttons for registered
+            kinds. All kinds are registry-driven now, so this is the
+            only action menu the floor plan mounts. */}
+        <FloorplanRegistryActionMenu />
+
+        {referenceScaleDraft && (
+          <div className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-md border bg-background/95 px-3 py-2 text-center text-sm shadow-sm">
+            {referenceScaleDraft.start
+              ? 'Click the end of the known distance'
+              : 'Click the start of a known distance'}
           </div>
+        )}
+
+        {pendingReferenceScale && (
+          <form
+            className="absolute top-1/2 left-1/2 z-40 w-[22rem] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-background/95 p-3.5 text-foreground shadow-2xl backdrop-blur-md"
+            onSubmit={(event) => {
+              event.preventDefault()
+              handleReferenceScaleConfirm()
+            }}
+          >
+            <div className="mb-3 flex items-start gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-border bg-white/5">
+                <Ruler className="h-4 w-4 text-foreground/80" />
+              </div>
+              <div className="min-w-0">
+                <div className="font-medium text-sm">Set overlay scale</div>
+                <div className="mt-0.5 text-muted-foreground text-xs leading-4">
+                  Enter the real-world length of the line you just drew. The image will resize to
+                  match it.
+                </div>
+              </div>
+            </div>
+
+            <div className="mb-3 rounded-xl border border-border/70 bg-white/5 px-3 py-2">
+              <div className="text-[11px] text-muted-foreground uppercase tracking-wide">
+                Drawn line
+              </div>
+              <div className="mt-1 font-medium text-sm">
+                {formatMeasurement(pendingReferenceScale.measuredLengthUnits, unit)}
+              </div>
+            </div>
+
+            <label className="block">
+              <span className="mb-1.5 block font-medium text-muted-foreground text-xs">
+                Real length
+              </span>
+              <div className="grid grid-cols-[1fr_8.25rem] gap-2">
+                <input
+                  aria-invalid={Boolean(referenceScaleInputError)}
+                  className={cn(
+                    'h-9 rounded-lg border bg-background px-3 text-sm outline-none transition focus:border-foreground/40',
+                    referenceScaleInputError ? 'border-destructive/60' : 'border-border',
+                  )}
+                  inputMode="decimal"
+                  onBlur={() => {
+                    const value = Number(referenceScaleValue)
+                    if (!(value > 0)) {
+                      setReferenceScaleValue('0.0001')
+                    }
+                  }}
+                  onChange={(event) => setReferenceScaleValue(event.target.value)}
+                  step="any"
+                  type="number"
+                  value={referenceScaleValue}
+                />
+                <select
+                  className="h-9 rounded-lg border border-border bg-background px-2 text-sm outline-none transition focus:border-foreground/40"
+                  onChange={(event) =>
+                    setReferenceScaleUnit(event.target.value as ReferenceScaleUnit)
+                  }
+                  value={referenceScaleUnit}
+                >
+                  <option value="meters">Meters</option>
+                  <option value="centimeters">Centimeters</option>
+                  <option value="feet">Feet</option>
+                  <option value="inches">Inches</option>
+                </select>
+              </div>
+              <span
+                className={cn(
+                  'mt-1.5 block text-xs',
+                  referenceScaleInputError ? 'text-destructive' : 'text-muted-foreground',
+                )}
+              >
+                {referenceScaleInputError ??
+                  'Any decimal works. Use the known real length, not the drawn value.'}
+              </span>
+            </label>
+
+            <div className="mt-3 rounded-lg bg-muted/45 px-3 py-2 text-muted-foreground text-xs">
+              {pendingReferenceImageScaleFactor
+                ? `Image will scale ${formatNumber(pendingReferenceImageScaleFactor, 3)}x from the first point.`
+                : 'Enter a length greater than 0.'}
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                className="h-8 rounded-lg border border-border px-3 font-medium text-muted-foreground text-xs transition hover:bg-white/8 hover:text-foreground"
+                onClick={() => setPendingReferenceScale(null)}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="h-8 rounded-lg bg-foreground px-3 font-medium text-background text-xs transition hover:bg-foreground/90 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!pendingReferenceMetersPerUnit}
+                type="submit"
+              >
+                Save Scale
+              </button>
+            </div>
+          </form>
         )}
 
         {!levelNode || levelNode.type !== 'level' ? (
@@ -11366,7 +8373,7 @@ export function FloorplanPanel() {
             onPointerMove={handleSvgPointerMove}
             onPointerUp={endPanning}
             ref={svgRef}
-            style={{ cursor: EDITOR_CURSOR, position: 'relative', zIndex: 1 }}
+            style={{ cursor: referenceScaleDraft ? 'crosshair' : EDITOR_CURSOR }}
             viewBox={`${viewBox.minX} ${viewBox.minY} ${viewBox.width} ${viewBox.height}`}
           >
             <defs>
@@ -11386,9 +8393,25 @@ export function FloorplanPanel() {
                   y2={wallSelectionHatchSpacing}
                 />
               </pattern>
+              <pattern
+                height={wallSelectionHatchSpacing}
+                id={slabSelectionHatchId}
+                patternUnits="userSpaceOnUse"
+                width={wallSelectionHatchSpacing}
+              >
+                <line
+                  stroke={palette.selectedStroke}
+                  strokeOpacity={0.78}
+                  strokeWidth={slabSelectionHatchStrokeWidth}
+                  x1="0"
+                  x2={wallSelectionHatchSpacing}
+                  y1="0"
+                  y2={wallSelectionHatchSpacing}
+                />
+              </pattern>
             </defs>
             <rect
-              fill="none"
+              fill={palette.surface}
               height={viewBox.height}
               width={viewBox.width}
               x={viewBox.minX}
@@ -11396,8 +8419,11 @@ export function FloorplanPanel() {
             />
 
             <g
+              data-floorplan-scene=""
               ref={floorplanSceneRef}
-              transform={buildingRotationDeg !== 0 ? `rotate(${buildingRotationDeg})` : undefined}
+              transform={
+                floorplanSceneRotationDeg !== 0 ? `rotate(${floorplanSceneRotationDeg})` : undefined
+              }
             >
               <FloorplanGridLayer
                 majorGridPath={majorGridPath}
@@ -11406,10 +8432,16 @@ export function FloorplanPanel() {
                 showGrid={showGrid}
               />
 
+              <FloorplanReferenceFloorLayer
+                data={referenceFloorData}
+                opacity={referenceFloorOpacity}
+              />
+
               <FloorplanGuideLayer
                 activeGuideInteractionGuideId={activeGuideInteractionGuideId}
                 activeGuideInteractionMode={activeGuideInteractionMode}
-                guides={displayGuides.filter((g) => !g.isBackground)}
+                guides={displayGuides}
+                guideUi={guideUi}
                 isInteractive={canInteractWithGuides}
                 onGuideSelect={handleGuideSelect}
                 onGuideTranslateStart={handleGuideTranslateStart}
@@ -11418,120 +8450,40 @@ export function FloorplanPanel() {
 
               <FloorplanSiteLayer isEditing={isSiteEditActive} sitePolygon={visibleSitePolygon} />
 
-              <FloorplanGeometryLayer
-                canFocusGeometry={canSelectElementFloorplanGeometry}
-                canSelectCeilings={canInteractFloorplanSlabs}
-                canSelectGeometry={canInteractElementFloorplanGeometry}
-                canSelectSlabs={canInteractFloorplanSlabs}
-                ceilingPolygons={ceilingPolygons}
+              {/* Stair is fully registry-driven for committed nodes
+                  (`def.floorplan` on the stair kind). This layer only
+                  carries the in-flight stair preview, which lives outside
+                  the scene graph and so isn't visible to
+                  `FloorplanRegistryLayer`. When the preview entry is
+                  absent the array is empty and the layer renders nothing.
+                  Hover / select / double-click props are noops — the
+                  preview isn't interactive, and committed stairs route
+                  through `FloorplanRegistryLayer`. */}
+              <FloorplanStairLayer
+                canFocusStairs={false}
+                canSelectStairs={false}
+                cursor={EDITOR_CURSOR}
                 highlightedIdSet={highlightedFloorplanIdSet}
-                hoveredCeilingId={hoveredCeilingId}
-                hoveredOpeningId={hoveredOpeningId}
-                hoveredSlabId={hoveredSlabId}
-                hoveredWallId={hoveredWallId}
+                hitStrokeWidth={FLOORPLAN_OPENING_HIT_STROKE_WIDTH}
+                hoveredStairId={null}
                 isDeleteMode={isDeleteMode}
-                onCeilingDoubleClick={handleCeilingDoubleClick}
-                onCeilingHoverChange={handleCeilingHoverChange}
-                onCeilingSelect={handleCeilingSelect}
-                onOpeningDoubleClick={handleOpeningDoubleClick}
-                onOpeningHoverChange={handleOpeningHoverChange}
-                onOpeningPointerDown={handleOpeningPointerDown}
-                onOpeningSelect={handleOpeningSelect}
-                onSlabDoubleClick={handleSlabDoubleClick}
-                onSlabHoverChange={handleSlabHoverChange}
-                onSlabSelect={handleSlabSelect}
-                onWallClick={handleWallClick}
-                onWallDoubleClick={handleWallDoubleClick}
-                onWallHoverChange={handleWallHoverChange}
-                openingsPolygons={openingsPolygons}
-                palette={palette}
-                selectedIdSet={selectedIdSet}
-                slabPolygons={displaySlabPolygons}
-                unit={unit}
-                wallPolygons={displayWallPolygons}
-                wallSelectionHatchId={wallSelectionHatchId}
-              />
-
-              <FloorplanFenceLayer
-                canFocusGeometry={canSelectElementFloorplanGeometry}
-                canSelectGeometry={canInteractElementFloorplanGeometry}
-                fenceEntries={floorplanFenceEntries}
-                highlightedIdSet={highlightedFloorplanIdSet}
-                hoveredFenceId={hoveredFenceId}
-                isDeleteMode={isDeleteMode}
-                onFenceDoubleClick={handleFenceDoubleClick}
-                onFenceHoverChange={handleFenceHoverChange}
-                onFenceHoverEnter={handleFloorplanFenceHoverEnter}
-                onFencePointerDown={handleFencePointerDown}
-                onFenceSelect={handleFenceClick}
-                palette={palette}
-                selectedIdSet={selectedIdSet}
-              />
-
-              <FloorplanZoneLayer
-                canSelectZones={canInteractFloorplanZones}
-                hoveredZoneId={hoveredZoneId}
-                isDeleteMode={isDeleteMode}
-                onZoneHoverChange={handleZoneHoverChange}
-                onZoneSelect={handleZoneSelect}
-                palette={palette}
-                selectedZoneId={selectedZoneId}
-                zonePolygons={visibleZonePolygons}
-              />
-
-              <FloorplanNodeLayer
-                canFocusItems={canFocusFloorplanItems}
-                canFocusStairs={canFocusFloorplanStairs}
-                canSelectItems={canSelectFloorplanItems}
-                canSelectStairs={canSelectFloorplanStairs}
-                highlightedIdSet={highlightedFloorplanIdSet}
-                hoveredItemId={hoveredItemId}
-                hoveredStairId={hoveredStairId}
-                isDeleteMode={isDeleteMode}
-                isFurnishContextActive={isFloorplanFurnishContextActive}
-                itemEntries={floorplanItemEntries}
-                onItemDoubleClick={handleItemDoubleClick}
-                onItemHoverChange={handleItemHoverChange}
-                onItemHoverEnter={handleFloorplanItemHoverEnter}
-                onItemPointerDown={handleItemPointerDown}
-                onItemSelect={handleItemSelect}
-                onStairDoubleClick={handleStairDoubleClick}
-                onStairHoverChange={handleStairHoverChange}
-                onStairHoverEnter={handleFloorplanStairHoverEnter}
-                onStairPointerDown={handleStairPointerDown}
-                onStairSelect={handleStairSelect}
+                onStairDoubleClick={noopFloorplanStairHandler}
+                onStairHoverChange={noopFloorplanStairHandler}
+                onStairHoverEnter={noopFloorplanStairHandler}
+                onStairPointerDown={noopFloorplanStairHandler}
+                onStairSelect={noopFloorplanStairHandler}
                 palette={palette}
                 selectedIdSet={selectedIdSet}
                 stairEntries={renderedFloorplanStairEntries}
+              />
+
+              <FloorplanReferenceScaleLayer
+                draft={referenceScaleDraft}
+                guides={displayGuides}
+                guideUi={guideUi}
+                palette={palette}
                 unit={unit}
-              />
-
-              <FloorplanRoofLayer
-                highlightedIdSet={highlightedFloorplanIdSet}
-                roofEntries={floorplanRoofEntries}
-                selectedIdSet={selectedIdSet}
-              />
-
-              <FloorplanMeasurementsLayer
-                className="opening-placement-dimension"
-                measurements={movingOpeningPlacementMeasurements}
-                palette={palette}
-              />
-
-              <FloorplanMeasurementsLayer
-                className="item-clearance-dimension"
-                measurements={selectedItemClearanceMeasurements}
-                palette={palette}
-              />
-
-              {/* Zone labels: always visible so users can click to select zones from any mode */}
-              <FloorplanZoneLabelLayer
-                onLabelHoverChange={handleZoneHoverChange}
-                onZoneLabelClick={handleZoneLabelClick}
-                selectedZoneId={selectedZoneId}
-                svgRef={svgRef}
-                viewBox={viewBox}
-                zonePolygons={displayZonePolygons}
+                unitsPerPixel={floorplanUnitsPerPixel}
               />
 
               <FloorplanPolygonHandleLayer
@@ -11548,6 +8500,7 @@ export function FloorplanPanel() {
                   handleSiteVertexPointerDown(nodeId as SiteNode['id'], vertexIndex, event)
                 }
                 palette={palette}
+                unitsPerPixel={floorplanUnitsPerPixel}
                 vertexHandles={siteVertexHandles}
               />
 
@@ -11574,6 +8527,31 @@ export function FloorplanPanel() {
                 />
               )}
 
+              {/* Registry-driven floor-plan layer. Iterates kinds whose
+                  NodeDefinition supplies a `floorplan` builder and renders
+                  their SVG via <FloorplanGeometryRenderer>. Sits above the
+                  legacy inline content so newly-registered kinds (shelf
+                  today) overlay on top until their inline equivalent is
+                  removed in their Phase 5 migration PR.
+
+                  Wrapped in <FloorplanRenderProvider> so registry-driven
+                  kinds receive the same themed palette / units-per-pixel
+                  the legacy layers compute. The hatch pattern id is the
+                  legacy wall hatch — kinds that opt into selection hatch
+                  fills reuse this <defs> pattern via fill="url(...)". */}
+              <FloorplanRenderProvider
+                hatchPatternId={wallSelectionHatchId}
+                palette={floorplanRegistryPalette}
+                unitsPerPixel={floorplanUnitsPerPixel}
+              >
+                <FloorplanRegistryLayer />
+              </FloorplanRenderProvider>
+              {/* Cursor-driven placement ghost for movingNode when the
+                  active kind is registry-driven. Renders via a portal
+                  into the floor-plan scene <g> (the data-floorplan-scene
+                  attribute below); see floorplan-registry-move-overlay.tsx. */}
+              <FloorplanRegistryMoveOverlay />
+
               <FloorplanMarqueeLayer
                 bounds={visibleSvgMarqueeBounds}
                 cursorColor={palette.cursor}
@@ -11583,11 +8561,22 @@ export function FloorplanPanel() {
 
               <FloorplanDraftLayer
                 anchorFill={palette.anchor}
-                draftAnchorPoints={activePolygonDraftPoints.map((point, index) => ({
-                  x: toSvgX(point[0]),
-                  y: toSvgY(point[1]),
-                  isPrimary: index === 0,
-                }))}
+                draftAnchorPoints={[
+                  ...(referenceScaleDraft?.start
+                    ? [
+                        {
+                          x: toSvgX(referenceScaleDraft.start[0]),
+                          y: toSvgY(referenceScaleDraft.start[1]),
+                          isPrimary: true,
+                        },
+                      ]
+                    : []),
+                  ...activePolygonDraftPoints.map((point, index) => ({
+                    x: toSvgX(point[0]),
+                    y: toSvgY(point[1]),
+                    isPrimary: index === 0,
+                  })),
+                ]}
                 draftFill={palette.draftFill}
                 draftPolygonPoints={draftPolygonPoints}
                 draftStroke={palette.draftStroke}
@@ -11595,65 +8584,23 @@ export function FloorplanPanel() {
                 polygonDraftClosingSegment={polygonDraftClosingSegment}
                 polygonDraftPolygonPoints={polygonDraftPolygonPoints}
                 polygonDraftPolylinePoints={polygonDraftPolylinePoints}
+                polygonDraftStroke={
+                  isSlabBuildActive || isCeilingBuildActive ? palette.wallStroke : undefined
+                }
+                polygonDraftStrokeWidth={
+                  isSlabBuildActive || isCeilingBuildActive
+                    ? FLOORPLAN_WALL_STROKE_WIDTH
+                    : undefined
+                }
+                unitsPerPixel={floorplanUnitsPerPixel}
               />
 
-              <FloorplanWallEndpointLayer
-                endpointHandles={wallEndpointHandles}
-                hoveredEndpointId={hoveredEndpointId}
-                onEndpointHoverChange={setHoveredEndpointId}
-                onWallEndpointPointerDown={handleWallEndpointPointerDown}
-                palette={palette}
-              />
-
-              <FloorplanFenceEndpointLayer
-                endpointHandles={fenceEndpointHandles}
-                hoveredEndpointId={hoveredEndpointId}
-                onEndpointHoverChange={setHoveredEndpointId}
-                onFenceEndpointPointerDown={handleFenceEndpointPointerDown}
-                palette={palette}
-              />
-
-              <FloorplanWallCurveHandleLayer
-                curveHandles={wallCurveHandles}
-                hoveredHandleId={hoveredWallCurveHandleId}
-                onHandleHoverChange={setHoveredWallCurveHandleId}
-                onWallCurvePointerDown={handleWallCurvePointerDown}
-                palette={palette}
-              />
-
-              <FloorplanPolygonHandleLayer
-                hoveredHandleId={hoveredSlabHandleId}
-                midpointHandles={slabMidpointHandles}
-                onHandleHoverChange={setHoveredSlabHandleId}
-                onMidpointPointerDown={(nodeId, edgeIndex, event) =>
-                  handleSlabMidpointPointerDown(nodeId as SlabNode['id'], edgeIndex, event)
-                }
-                onVertexDoubleClick={(nodeId, vertexIndex, event) =>
-                  handleSlabVertexDoubleClick(nodeId as SlabNode['id'], vertexIndex, event)
-                }
-                onVertexPointerDown={(nodeId, vertexIndex, event) =>
-                  handleSlabVertexPointerDown(nodeId as SlabNode['id'], vertexIndex, event)
-                }
-                palette={palette}
-                vertexHandles={slabVertexHandles}
-              />
-
-              <FloorplanPolygonHandleLayer
-                hoveredHandleId={hoveredZoneHandleId}
-                midpointHandles={zoneMidpointHandles}
-                onHandleHoverChange={setHoveredZoneHandleId}
-                onMidpointPointerDown={(nodeId, edgeIndex, event) =>
-                  handleZoneMidpointPointerDown(nodeId as ZoneNodeType['id'], edgeIndex, event)
-                }
-                onVertexDoubleClick={(nodeId, vertexIndex, event) =>
-                  handleZoneVertexDoubleClick(nodeId as ZoneNodeType['id'], vertexIndex, event)
-                }
-                onVertexPointerDown={(nodeId, vertexIndex, event) =>
-                  handleZoneVertexPointerDown(nodeId as ZoneNodeType['id'], vertexIndex, event)
-                }
-                palette={palette}
-                vertexHandles={zoneVertexHandles}
-              />
+              {/* Wall / fence endpoint, wall curve, slab / ceiling /
+                  zone vertex+midpoint+edge handles are all driven by the
+                  registry's `def.floorplanAffordances` and rendered as
+                  part of `FloorplanRegistryLayer`. The legacy handle
+                  layers that lived here received empty handle arrays
+                  post-migration and rendered nothing. */}
 
               {selectedGuide && showGuides && (
                 <FloorplanGuideSelectionOverlay
@@ -11662,7 +8609,7 @@ export function FloorplanPanel() {
                   onCornerHoverChange={setHoveredGuideCorner}
                   onCornerPointerDown={handleGuideCornerPointerDown}
                   rotationModifierPressed={rotationModifierPressed}
-                  showHandles={canInteractWithGuides}
+                  showHandles={canInteractWithGuides && guideUi[selectedGuide.id]?.locked !== true}
                 />
               )}
 
@@ -11673,14 +8620,14 @@ export function FloorplanPanel() {
                     cy={toSvgY(cursorPoint[1])}
                     fill={floorplanCursorColor}
                     fillOpacity={0.25}
-                    r={FLOORPLAN_CURSOR_MARKER_GLOW_RADIUS}
+                    r={FLOORPLAN_CURSOR_MARKER_GLOW_RADIUS_PX * floorplanUnitsPerPixel}
                   />
                   <circle
                     cx={toSvgX(cursorPoint[0])}
                     cy={toSvgY(cursorPoint[1])}
                     fill={floorplanCursorColor}
                     fillOpacity={0.9}
-                    r={FLOORPLAN_CURSOR_MARKER_CORE_RADIUS}
+                    r={FLOORPLAN_CURSOR_MARKER_CORE_RADIUS_PX * floorplanUnitsPerPixel}
                   />
                 </g>
               )}
@@ -11691,81 +8638,13 @@ export function FloorplanPanel() {
                   cy={toSvgY(activeDraftAnchorPoint[1])}
                   fill={palette.anchor}
                   fillOpacity={0.95}
-                  r="0.14"
+                  r={FLOORPLAN_DRAFT_ANCHOR_RADIUS_PX * floorplanUnitsPerPixel}
                   vectorEffect="non-scaling-stroke"
                 />
               )}
             </g>
           </svg>
         )}
-
-        {/* UI overlays - render on top after SVG */}
-        <Editor2dFloorplanCursorIndicatorOverlay
-          cursorAnchorPosition={floorplanCursorAnchorPosition}
-          cursorColor={floorplanCursorColor}
-          cursorPosition={floorplanCursorPosition}
-          floorplanSelectionTool={floorplanSelectionTool}
-          indicatorBadgeOffsetX={FLOORPLAN_CURSOR_BADGE_OFFSET_X}
-          indicatorBadgeOffsetY={FLOORPLAN_CURSOR_BADGE_OFFSET_Y}
-          indicatorLineHeight={FLOORPLAN_CURSOR_INDICATOR_LINE_HEIGHT}
-          isPanning={isPanning}
-          movingOpeningType={movingOpeningType}
-        />
-        {showGuides && canInteractWithGuides && selectedGuide && (
-          <FloorplanGuideHandleHint
-            anchor={guideHandleHintAnchor}
-            isDarkMode={theme === 'dark'}
-            isMacPlatform={isMacPlatform}
-            rotationModifierPressed={rotationModifierPressed}
-          />
-        )}
-        <Editor2dFloorplanActionMenuLayer
-          ceiling={{
-            position: selectedCeilingActionMenuPosition,
-            onDelete: handleSelectedCeilingDelete,
-            onMove: handleSelectedCeilingMove,
-          }}
-          fence={{
-            position: selectedFenceActionMenuPosition,
-            onDelete: handleSelectedFenceDelete,
-            onMove: handleSelectedFenceMove,
-          }}
-          item={{
-            position: selectedItemActionMenuPosition,
-            onDelete: handleSelectedItemDelete,
-            onDuplicate: handleSelectedItemDuplicate,
-            onMove: handleSelectedItemMove,
-          }}
-          opening={{
-            position: selectedOpeningActionMenuPosition,
-            onDelete: handleSelectedOpeningDelete,
-            onDuplicate: handleSelectedOpeningDuplicate,
-            onMove: handleSelectedOpeningMove,
-          }}
-          roof={{
-            position: selectedRoofActionMenuPosition,
-            onDelete: handleSelectedRoofDelete,
-            onDuplicate: handleSelectedRoofDuplicate,
-            onMove: handleSelectedRoofMove,
-          }}
-          slab={{
-            position: selectedSlabActionMenuPosition,
-            onDelete: handleSelectedSlabDelete,
-            onMove: handleSelectedSlabMove,
-          }}
-          stair={{
-            position: selectedStairActionMenuPosition,
-            onDelete: handleSelectedStairDelete,
-            onDuplicate: handleSelectedStairDuplicate,
-            onMove: handleSelectedStairMove,
-          }}
-          wall={{
-            position: selectedWallActionMenuPosition,
-            onDelete: handleSelectedWallDelete,
-            onMove: handleSelectedWallMove,
-          }}
-          offsetY={FLOORPLAN_ACTION_MENU_OFFSET_Y}
-        />
       </div>
     </div>
   )

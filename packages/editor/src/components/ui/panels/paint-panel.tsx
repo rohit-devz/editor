@@ -1,8 +1,8 @@
 'use client'
 
 import useEditor from '../../../store/use-editor'
-import { Input } from '../primitives/input'
 import { PanelSection } from '../controls/panel-section'
+import { Input } from '../primitives/input'
 import { PanelWrapper } from './panel-wrapper'
 
 function buildDefaultCustomMaterial() {
@@ -52,11 +52,7 @@ export function PaintPanel() {
   }
 
   return (
-    <PanelWrapper
-      onClose={() => setPaintPanelOpen(false)}
-      title="Material"
-      width={320}
-    >
+    <PanelWrapper onClose={() => setPaintPanelOpen(false)} title="Material" width={320}>
       <PanelSection title="Custom Material">
         <div className="space-y-3">
           <div className="space-y-2">
@@ -90,7 +86,9 @@ export function PaintPanel() {
               className="h-2 w-full cursor-pointer appearance-none rounded-full bg-accent"
               max={1}
               min={0}
-              onChange={(e) => updateCustomMaterial({ roughness: Number.parseFloat(e.target.value) })}
+              onChange={(e) =>
+                updateCustomMaterial({ roughness: Number.parseFloat(e.target.value) })
+              }
               step={0.01}
               type="range"
               value={currentProps.roughness}
@@ -110,7 +108,9 @@ export function PaintPanel() {
               className="h-2 w-full cursor-pointer appearance-none rounded-full bg-accent"
               max={1}
               min={0}
-              onChange={(e) => updateCustomMaterial({ metalness: Number.parseFloat(e.target.value) })}
+              onChange={(e) =>
+                updateCustomMaterial({ metalness: Number.parseFloat(e.target.value) })
+              }
               step={0.01}
               type="range"
               value={currentProps.metalness}

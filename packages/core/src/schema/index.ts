@@ -26,9 +26,30 @@ export {
 } from './material'
 export { BuildingNode } from './nodes/building'
 export { CeilingNode } from './nodes/ceiling'
+export {
+  COLUMN_PRESETS,
+  ColumnBaseStyle,
+  ColumnCapitalStyle,
+  ColumnCarvingPlacement,
+  ColumnCrossSection,
+  ColumnNode,
+  ColumnPanelShape,
+  type ColumnPresetId,
+  ColumnRingPlacement,
+  ColumnShaftDetail,
+  ColumnShaftProfile,
+  ColumnStyle,
+  ColumnSupportStyle,
+} from './nodes/column'
 export { DoorNode, DoorSegment } from './nodes/door'
+export {
+  ElevatorDoorPanelStyle,
+  ElevatorDoorStyle,
+  ElevatorNode,
+  ElevatorShaftStyle,
+} from './nodes/elevator'
 export { FenceBaseStyle, FenceNode, FenceStyle } from './nodes/fence'
-export { GuideNode } from './nodes/guide'
+export { GuideNode, GuideScaleReference } from './nodes/guide'
 export type {
   AnimationEffect,
   Asset,
@@ -41,15 +62,23 @@ export type {
   TemperatureControl,
   ToggleControl,
 } from './nodes/item'
-export { getScaledDimensions, ItemNode } from './nodes/item'
+export {
+  getScaledDimensions,
+  ItemNode,
+  isLowProfileItemSurface,
+  LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT,
+} from './nodes/item'
 export { LevelNode } from './nodes/level'
-export { getEffectiveRoofSurfaceMaterial, RoofNode } from './nodes/roof'
 export type { RoofSurfaceMaterialRole, RoofSurfaceMaterialSpec } from './nodes/roof'
+export { getEffectiveRoofSurfaceMaterial, RoofNode } from './nodes/roof'
 export { RoofSegmentNode, RoofType } from './nodes/roof-segment'
 export { ScanNode } from './nodes/scan'
 // Nodes
+export { ShelfNode } from './nodes/shelf'
 export { SiteNode } from './nodes/site'
 export { SlabNode } from './nodes/slab'
+export { SpawnNode } from './nodes/spawn'
+export type { StairSurfaceMaterialRole, StairSurfaceMaterialSpec } from './nodes/stair'
 export {
   getEffectiveStairSurfaceMaterial,
   StairNode,
@@ -58,7 +87,6 @@ export {
   StairTopLandingMode,
   StairType,
 } from './nodes/stair'
-export type { StairSurfaceMaterialRole, StairSurfaceMaterialSpec } from './nodes/stair'
 export { AttachmentSide, StairSegmentNode, StairSegmentType } from './nodes/stair-segment'
 export { SurfaceHoleMetadata } from './nodes/surface-hole-metadata'
 export type { WallSurfaceMaterialSpec, WallSurfaceSide } from './nodes/wall'
@@ -67,7 +95,7 @@ export {
   getWallSurfaceMaterialSignature,
   WallNode,
 } from './nodes/wall'
-export { WindowNode } from './nodes/window'
+export { WindowNode, WindowType } from './nodes/window'
 export { ZoneNode } from './nodes/zone'
 export type { AnyNodeId, AnyNodeType } from './types'
 // Union types

@@ -1,12 +1,26 @@
 import {
+  getMaterialPresetByRef,
   type MaterialMapProperties,
   type MaterialPresetPayload,
   type MaterialProperties,
   type MaterialSchema,
-  getMaterialPresetByRef,
   resolveMaterial,
 } from '@pascal-app/core'
 import * as THREE from 'three'
+import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
+
+export const baseMaterial = new MeshStandardNodeMaterial({
+  color: '#f2f0ed',
+  roughness: 0.5,
+  metalness: 0.0,
+})
+
+export const glassMaterial = new MeshLambertNodeMaterial({
+  color: '#e0f2fe',
+  transparent: true,
+  opacity: 0.35,
+  side: THREE.DoubleSide,
+})
 
 const sideMap: Record<MaterialProperties['side'], THREE.Side> = {
   front: THREE.FrontSide,
@@ -38,6 +52,26 @@ type TextureSlot =
   | 'emissiveMap'
 
 const SRGB_TEXTURE_SLOTS: TextureSlot[] = ['map', 'emissiveMap']
+const TEXTURE_SLOTS: TextureSlot[] = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'displacementMap',
+  'aoMap',
+  'bumpMap',
+  'alphaMap',
+  'lightMap',
+  'emissiveMap',
+]
+
+function getTextureChannel(slot?: TextureSlot): number {
+  if (slot === 'aoMap' || slot === 'lightMap') {
+    return 2
+  }
+
+  return 0
+}
 
 function getCacheKey(props: MaterialProperties): string {
   return `${props.color}-${props.roughness}-${props.metalness}-${props.opacity}-${props.transparent}-${props.side}`
@@ -66,6 +100,7 @@ function getTexture(material?: MaterialSchema): THREE.Texture | undefined {
   const repeatX = textureConfig.repeat?.[0] ?? textureConfig.scale ?? 1
   const repeatY = textureConfig.repeat?.[1] ?? textureConfig.scale ?? 1
   texture.repeat.set(repeatX, repeatY)
+  texture.updateMatrix()
   texture.colorSpace = THREE.SRGBColorSpace
 
   textureCache.set(cacheKey, texture)
@@ -74,8 +109,7 @@ function getTexture(material?: MaterialSchema): THREE.Texture | undefined {
 
 function isStandardMaterial(material: THREE.Material): material is StandardMaterial {
   return (
-    material instanceof THREE.MeshStandardMaterial ||
-    material instanceof THREE.MeshPhysicalMaterial
+    material instanceof THREE.MeshStandardMaterial || material instanceof THREE.MeshPhysicalMaterial
   )
 }
 
@@ -89,6 +123,8 @@ function applyTextureProperties(
   texture.repeat.set(props.repeatX, props.repeatY)
   texture.rotation = props.rotation
   texture.flipY = props.flipY
+  texture.updateMatrix()
+  texture.channel = getTextureChannel(slot)
   texture.colorSpace = SRGB_TEXTURE_SLOTS.includes(slot ?? 'map')
     ? THREE.SRGBColorSpace
     : THREE.NoColorSpace
@@ -96,11 +132,19 @@ function applyTextureProperties(
   return texture
 }
 
-function getPresetTextureCacheKey(path: string, props: MaterialMapProperties, slot?: TextureSlot): string {
+function getPresetTextureCacheKey(
+  path: string,
+  props: MaterialMapProperties,
+  slot?: TextureSlot,
+): string {
   return `${path}-${props.repeatX}-${props.repeatY}-${props.rotation}-${props.wrapS}-${props.wrapT}-${props.flipY}-${slot ?? 'map'}`
 }
 
-function getPresetTexture(path: string, props: MaterialMapProperties, slot?: TextureSlot): THREE.Texture {
+function getPresetTexture(
+  path: string,
+  props: MaterialMapProperties,
+  slot?: TextureSlot,
+): THREE.Texture {
   const cacheKey = getPresetTextureCacheKey(path, props, slot)
   const cached = textureCache.get(cacheKey)
   if (cached) return cached
@@ -109,6 +153,26 @@ function getPresetTexture(path: string, props: MaterialMapProperties, slot?: Tex
   applyTextureProperties(texture, props, slot)
   textureCache.set(cacheKey, texture)
   return texture
+}
+
+function createAssignedTexture(
+  source: THREE.Texture,
+  props: MaterialMapProperties,
+  slot?: TextureSlot,
+): THREE.Texture {
+  const texture = source.clone()
+  return applyTextureProperties(texture, props, slot)
+}
+
+function applyTexturePropertiesToMaterial(
+  material: StandardMaterial,
+  props: MaterialMapProperties,
+) {
+  for (const slot of TEXTURE_SLOTS) {
+    const texture = material[slot]
+    if (!texture) continue
+    applyTextureProperties(texture, props, slot)
+  }
 }
 
 async function loadPresetTexture(
@@ -155,20 +219,24 @@ function queueTextureAssignment(
   const cacheKey = getPresetTextureCacheKey(path, props, slot)
   const cached = textureCache.get(cacheKey)
   if (cached) {
-    material[slot] = cached
+    material[slot] = createAssignedTexture(cached, props, slot)
+    material.needsUpdate = true
     return
   }
 
   material[slot] = null
 
-  void loadPresetTexture(path, props, slot).then((texture) => {
+  loadPresetTexture(path, props, slot).then((texture) => {
     if (!texture) return
-    material[slot] = texture
+    material[slot] = createAssignedTexture(texture, props, slot)
     material.needsUpdate = true
   })
 }
 
-function applyMaterialMapProperties(material: StandardMaterial, mapProperties: MaterialMapProperties) {
+function applyMaterialMapProperties(
+  material: StandardMaterial,
+  mapProperties: MaterialMapProperties,
+) {
   material.color.set(mapProperties.color)
   material.roughness = mapProperties.roughness
   material.metalness = mapProperties.metalness
@@ -187,13 +255,11 @@ function applyMaterialMapProperties(material: StandardMaterial, mapProperties: M
         ? THREE.BackSide
         : THREE.DoubleSide
   material.normalScale.set(mapProperties.normalScaleX, mapProperties.normalScaleY)
+  applyTexturePropertiesToMaterial(material, mapProperties)
   material.needsUpdate = true
 }
 
-function applyMaterialPresetTextures(
-  material: StandardMaterial,
-  preset: MaterialPresetPayload,
-) {
+function applyMaterialPresetTextures(material: StandardMaterial, preset: MaterialPresetPayload) {
   const { maps, mapProperties } = preset
 
   queueTextureAssignment(material, 'map', maps.albedoMap, mapProperties)
@@ -227,7 +293,9 @@ export function applyMaterialPresetToMaterials(
   }
 }
 
-export function createMaterialFromPreset(preset: MaterialPresetPayload): THREE.MeshStandardMaterial {
+export function createMaterialFromPreset(
+  preset: MaterialPresetPayload,
+): THREE.MeshStandardMaterial {
   const cacheKey = JSON.stringify(preset)
 
   if (materialCache.has(cacheKey)) {
@@ -240,7 +308,9 @@ export function createMaterialFromPreset(preset: MaterialPresetPayload): THREE.M
   return material
 }
 
-export function createMaterialFromPresetRef(materialPreset?: string): THREE.MeshStandardMaterial | null {
+export function createMaterialFromPresetRef(
+  materialPreset?: string,
+): THREE.MeshStandardMaterial | null {
   const preset = getMaterialPresetByRef(materialPreset)
   if (!preset) return null
   return createMaterialFromPreset(preset)
@@ -255,16 +325,18 @@ export function createMaterial(material?: MaterialSchema): THREE.MeshStandardMat
   }
 
   const map = getTexture(material)
-
-  const threeMaterial = new THREE.MeshStandardMaterial({
+  const materialParams: THREE.MeshStandardMaterialParameters = {
     color: props.color,
     roughness: props.roughness,
     metalness: props.metalness,
     opacity: props.opacity,
     transparent: props.transparent,
     side: sideMap[props.side],
-    map,
-  })
+  }
+
+  if (map) materialParams.map = map
+
+  const threeMaterial = new THREE.MeshStandardMaterial(materialParams)
 
   materialCache.set(cacheKey, threeMaterial)
   return threeMaterial
@@ -295,6 +367,7 @@ export const DEFAULT_WINDOW_MATERIAL = new THREE.MeshStandardMaterial({
 })
 export const DEFAULT_CEILING_MATERIAL = createDefaultMaterial('#f5f5dc', 0.95)
 export const DEFAULT_ROOF_MATERIAL = createDefaultMaterial('#808080', 0.85)
+export const DEFAULT_SHELF_MATERIAL = createDefaultMaterial('#ffffff', 0.9)
 export const DEFAULT_STAIR_MATERIAL = createDefaultMaterial('#ffffff', 0.9)
 
 export function disposeMaterial(material: THREE.Material): void {

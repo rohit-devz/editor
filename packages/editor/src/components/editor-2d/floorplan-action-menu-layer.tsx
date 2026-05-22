@@ -14,29 +14,35 @@ export type FloorplanActionMenuHandler = (event: ReactMouseEvent<HTMLButtonEleme
 export type FloorplanActionMenuEntry = {
   position: SvgPoint | null
   onDelete: FloorplanActionMenuHandler
-  onMove: FloorplanActionMenuHandler
+  onMove?: FloorplanActionMenuHandler
+  onAddHole?: FloorplanActionMenuHandler
+  onCurve?: FloorplanActionMenuHandler
   onDuplicate?: FloorplanActionMenuHandler
 }
 
 type FloorplanActionMenuLayerProps = {
+  elevator: FloorplanActionMenuEntry
   item: FloorplanActionMenuEntry
   wall: FloorplanActionMenuEntry
   fence: FloorplanActionMenuEntry
   slab: FloorplanActionMenuEntry
   ceiling: FloorplanActionMenuEntry
   opening: FloorplanActionMenuEntry
+  spawn: FloorplanActionMenuEntry
   stair: FloorplanActionMenuEntry
   roof: FloorplanActionMenuEntry
   offsetY?: number
 }
 
 export const FloorplanActionMenuLayer = memo(function FloorplanActionMenuLayer({
+  elevator,
   item,
   wall,
   fence,
   slab,
   ceiling,
   opening,
+  spawn,
   stair,
   roof,
   offsetY = 10,
@@ -52,12 +58,14 @@ export const FloorplanActionMenuLayer = memo(function FloorplanActionMenuLayer({
   }
 
   const entries: FloorplanActionMenuEntry[] = [
+    elevator,
     item,
     wall,
     fence,
     slab,
     ceiling,
     opening,
+    spawn,
     stair,
     roof,
   ]
@@ -76,6 +84,8 @@ export const FloorplanActionMenuLayer = memo(function FloorplanActionMenuLayer({
             }}
           >
             <NodeActionMenu
+              onAddHole={entry.onAddHole}
+              onCurve={entry.onCurve}
               onDelete={entry.onDelete}
               onDuplicate={entry.onDuplicate}
               onMove={entry.onMove}
