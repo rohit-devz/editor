@@ -68,6 +68,7 @@ import useEditor from '../../store/use-editor'
 import { FloorplanActionMenuLayer as Editor2dFloorplanActionMenuLayer } from '../editor-2d/floorplan-action-menu-layer'
 import { FloorplanCursorIndicatorOverlay as Editor2dFloorplanCursorIndicatorOverlay } from '../editor-2d/floorplan-cursor-indicator-overlay'
 import {
+  FloorplanCompleteRoomHotkey,
   FloorplanDuplicateHotkey,
   FloorplanSiteKeyHandler,
 } from '../editor-2d/floorplan-hotkey-handlers'
@@ -93,9 +94,11 @@ import {
 } from '../tools/stair/stair-defaults'
 import {
   createWallOnCurrentLevel,
+  detectBoxRoomCompletion,
   isWallLongEnough,
   snapWallDraftPoint,
   WALL_GRID_STEP,
+  type BoxRoomSuggestion,
   type WallPlanPoint,
 } from '../tools/wall/wall-drafting'
 
@@ -5442,6 +5445,7 @@ export function FloorplanPanel() {
   const [floorplanCursorPosition, setFloorplanCursorPosition] = useState<SvgPoint | null>(null)
   const [wallEndpointDraft, setWallEndpointDraft] = useState<WallEndpointDraft | null>(null)
   const [wallCurveDraft, setWallCurveDraft] = useState<WallCurveDraft | null>(null)
+  const [boxRoomDismissedKey, setBoxRoomDismissedKey] = useState<string | null>(null)
   const [hoveredOpeningId, setHoveredOpeningId] = useState<OpeningNode['id'] | null>(null)
   const [hoveredWallId, setHoveredWallId] = useState<WallNode['id'] | null>(null)
   const [hoveredFenceId, setHoveredFenceId] = useState<FenceNode['id'] | null>(null)
@@ -7218,6 +7222,31 @@ export function FloorplanPanel() {
 
     return floorplanCursorPosition
   }, [cursorPoint, floorplanCursorPosition, surfaceSize.height, surfaceSize.width, viewBox])
+
+  const boxRoomSuggestion = useMemo<BoxRoomSuggestion | null>(() => {
+    const suggestion = detectBoxRoomCompletion(walls)
+    if (!suggestion) return null
+    const key = [...suggestion.freeA, ...suggestion.freeB, ...suggestion.fourthCorner]
+      .map((n) => n.toFixed(3))
+      .join(',')
+    if (key === boxRoomDismissedKey) return null
+    return suggestion
+  }, [walls, boxRoomDismissedKey])
+
+  const boxRoomButtonAnchor = useMemo(() => {
+    if (!boxRoomSuggestion || surfaceSize.width <= 0 || viewBox.width <= 0) return null
+    const svgX = toSvgX(boxRoomSuggestion.fourthCorner[0])
+    const svgY = toSvgY(boxRoomSuggestion.fourthCorner[1])
+    const x = ((svgX - viewBox.minX) / viewBox.width) * surfaceSize.width
+    const y = ((svgY - viewBox.minY) / viewBox.height) * surfaceSize.height
+
+    // Clamp to viewport with padding
+    const padding = 40
+    const clampedX = Math.max(padding, Math.min(x, surfaceSize.width - padding))
+    const clampedY = Math.max(padding, Math.min(y, surfaceSize.height - padding))
+
+    return { x: clampedX, y: clampedY }
+  }, [boxRoomSuggestion, viewBox, surfaceSize])
 
   useEffect(() => {
     setHoveredGuideCorner(null)
@@ -9220,6 +9249,21 @@ export function FloorplanPanel() {
     },
     [clearDraft, draftStart],
   )
+
+  const handleCompleteBoxRoom = useCallback(() => {
+    if (!boxRoomSuggestion) return
+    createWallOnCurrentLevel(boxRoomSuggestion.freeA, boxRoomSuggestion.fourthCorner)
+    createWallOnCurrentLevel(boxRoomSuggestion.freeB, boxRoomSuggestion.fourthCorner)
+  }, [boxRoomSuggestion])
+
+  const handleDismissBoxRoom = useCallback(() => {
+    if (!boxRoomSuggestion) return
+    const key = [...boxRoomSuggestion.freeA, ...boxRoomSuggestion.freeB, ...boxRoomSuggestion.fourthCorner]
+      .map((n) => n.toFixed(3))
+      .join(',')
+    setBoxRoomDismissedKey(key)
+  }, [boxRoomSuggestion])
+
   const { getFloorplanHitIdAtPoint, getFloorplanSelectionIdsInBounds } = useFloorplanHitTesting({
     ceilingPolygons,
     displaySlabPolygons,
@@ -11334,6 +11378,10 @@ export function FloorplanPanel() {
         hasDuplicatable={hasDuplicatableFloorplanSelection}
         onDuplicateSelected={handleDuplicateFloorplanSelection}
       />
+      <FloorplanCompleteRoomHotkey
+        isActive={boxRoomSuggestion !== null}
+        onComplete={handleCompleteBoxRoom}
+      />
       <div className="relative min-h-0 flex-1" ref={viewportHostRef}>
         {/* Background reference layer - screen-space overlay, viewport-fixed, selectable */}
         {displayGuides.filter((g) => g.isBackground).length > 0 && (
@@ -11366,7 +11414,7 @@ export function FloorplanPanel() {
             onPointerMove={handleSvgPointerMove}
             onPointerUp={endPanning}
             ref={svgRef}
-            style={{ cursor: EDITOR_CURSOR, position: 'relative', zIndex: 1 }}
+            style={{ cursor: EDITOR_CURSOR, position: 'relative', zIndex: 1, overflow: 'visible' }}
             viewBox={`${viewBox.minX} ${viewBox.minY} ${viewBox.width} ${viewBox.height}`}
           >
             <defs>
@@ -11597,6 +11645,41 @@ export function FloorplanPanel() {
                 polygonDraftPolylinePoints={polygonDraftPolylinePoints}
               />
 
+              {boxRoomSuggestion && (
+                <g pointerEvents="none">
+                  <line
+                    x1={toSvgX(boxRoomSuggestion.freeA[0])}
+                    y1={toSvgY(boxRoomSuggestion.freeA[1])}
+                    x2={toSvgX(boxRoomSuggestion.fourthCorner[0])}
+                    y2={toSvgY(boxRoomSuggestion.fourthCorner[1])}
+                    stroke={palette.draftStroke}
+                    strokeWidth="0.08"
+                    strokeDasharray="0.2 0.12"
+                    strokeOpacity={0.85}
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1={toSvgX(boxRoomSuggestion.freeB[0])}
+                    y1={toSvgY(boxRoomSuggestion.freeB[1])}
+                    x2={toSvgX(boxRoomSuggestion.fourthCorner[0])}
+                    y2={toSvgY(boxRoomSuggestion.fourthCorner[1])}
+                    stroke={palette.draftStroke}
+                    strokeWidth="0.08"
+                    strokeDasharray="0.2 0.12"
+                    strokeOpacity={0.85}
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx={toSvgX(boxRoomSuggestion.fourthCorner[0])}
+                    cy={toSvgY(boxRoomSuggestion.fourthCorner[1])}
+                    r={0.08}
+                    fill={palette.draftStroke}
+                    fillOpacity={0.7}
+                  />
+                </g>
+              )}
+
+
               <FloorplanWallEndpointLayer
                 endpointHandles={wallEndpointHandles}
                 hoveredEndpointId={hoveredEndpointId}
@@ -11766,6 +11849,37 @@ export function FloorplanPanel() {
           }}
           offsetY={FLOORPLAN_ACTION_MENU_OFFSET_Y}
         />
+
+        {boxRoomSuggestion && boxRoomButtonAnchor && (
+          <div
+            className="pointer-events-auto absolute z-30 select-none"
+            style={{
+              left: boxRoomButtonAnchor.x,
+              top: boxRoomButtonAnchor.y,
+              transform: 'translate(-50%, calc(-100% - 12px))',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-1 rounded-lg border border-border bg-background/95 px-2 py-1.5 shadow-xl backdrop-blur-md">
+              <button
+                className="flex items-center gap-1.5 text-xs font-medium text-foreground hover:text-primary transition-colors"
+                onClick={handleCompleteBoxRoom}
+              >
+                Complete room
+                <span className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10px] uppercase leading-none">
+                  R
+                </span>
+              </button>
+              <button
+                className="ml-1 text-muted-foreground hover:text-foreground transition-colors"
+                onClick={handleDismissBoxRoom}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

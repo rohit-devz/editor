@@ -90,3 +90,47 @@ export const FloorplanDuplicateHotkey = memo(function FloorplanDuplicateHotkey({
 
   return null
 })
+
+type FloorplanCompleteRoomHotkeyProps = {
+  isActive: boolean
+  onComplete: () => void
+}
+
+export const FloorplanCompleteRoomHotkey = memo(function FloorplanCompleteRoomHotkey({
+  isActive,
+  onComplete,
+}: FloorplanCompleteRoomHotkeyProps) {
+  const isFloorplanHovered = useEditor((state) => state.isFloorplanHovered)
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'r' && event.key !== 'R') {
+        return
+      }
+
+      if (!(isFloorplanHovered && isActive)) {
+        return
+      }
+
+      const target = event.target as HTMLElement | null
+      const isEditableTarget =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        Boolean(target?.isContentEditable)
+
+      if (isEditableTarget) {
+        return
+      }
+
+      event.preventDefault()
+      onComplete()
+    }
+
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true)
+    }
+  }, [isActive, isFloorplanHovered, onComplete])
+
+  return null
+})

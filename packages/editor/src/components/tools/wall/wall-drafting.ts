@@ -109,7 +109,7 @@ function splitWallAtPoint(wall: WallNode, splitPoint: WallPlanPoint): [WallNode,
   return [first, second]
 }
 
-function pointsEqual(a: WallPlanPoint, b: WallPlanPoint, tolerance = 1e-6): boolean {
+export function pointsEqual(a: WallPlanPoint, b: WallPlanPoint, tolerance = 1e-6): boolean {
   return distanceSquared(a, b) <= tolerance * tolerance
 }
 
@@ -459,4 +459,76 @@ export function createWallOnCurrentLevel(
   sfxEmitter.emit('sfx:structure-build')
 
   return wall
+}
+
+export type BoxRoomSuggestion = {
+  freeA: WallPlanPoint
+  freeB: WallPlanPoint
+  fourthCorner: WallPlanPoint
+}
+
+export function detectBoxRoomCompletion(walls: WallNode[]): BoxRoomSuggestion | null {
+  const PERP_TOLERANCE = 0.15
+
+  for (let i = 0; i < walls.length; i++) {
+    for (let j = i + 1; j < walls.length; j++) {
+      const a = walls[i]
+      const b = walls[j]
+
+      let freeA: WallPlanPoint
+      let freeB: WallPlanPoint
+      let sharedPoint: WallPlanPoint
+
+      if (pointsEqual(a.end, b.start)) {
+        freeA = a.start
+        freeB = b.end
+        sharedPoint = a.end
+      } else if (pointsEqual(a.end, b.end)) {
+        freeA = a.start
+        freeB = b.start
+        sharedPoint = a.end
+      } else if (pointsEqual(a.start, b.start)) {
+        freeA = a.end
+        freeB = b.end
+        sharedPoint = a.start
+      } else if (pointsEqual(a.start, b.end)) {
+        freeA = a.end
+        freeB = b.start
+        sharedPoint = a.start
+      } else {
+        continue
+      }
+
+      const lenA = Math.hypot(freeA[0] - sharedPoint[0], freeA[1] - sharedPoint[1])
+      const lenB = Math.hypot(freeB[0] - sharedPoint[0], freeB[1] - sharedPoint[1])
+      if (lenA < 1e-9 || lenB < 1e-9) continue
+
+      const dot =
+        ((freeA[0] - sharedPoint[0]) / lenA) * ((freeB[0] - sharedPoint[0]) / lenB) +
+        ((freeA[1] - sharedPoint[1]) / lenA) * ((freeB[1] - sharedPoint[1]) / lenB)
+      if (Math.abs(dot) > PERP_TOLERANCE) continue
+
+      const fourthCorner: WallPlanPoint = [
+        freeA[0] + (freeB[0] - sharedPoint[0]),
+        freeA[1] + (freeB[1] - sharedPoint[1]),
+      ]
+
+      const wall3Exists = walls.some(
+        (w) =>
+          (pointsEqual(w.start, freeA) && pointsEqual(w.end, fourthCorner)) ||
+          (pointsEqual(w.start, fourthCorner) && pointsEqual(w.end, freeA)),
+      )
+      const wall4Exists = walls.some(
+        (w) =>
+          (pointsEqual(w.start, freeB) && pointsEqual(w.end, fourthCorner)) ||
+          (pointsEqual(w.start, fourthCorner) && pointsEqual(w.end, freeB)),
+      )
+
+      if (wall3Exists || wall4Exists) continue
+
+      return { freeA, freeB, fourthCorner }
+    }
+  }
+
+  return null
 }
