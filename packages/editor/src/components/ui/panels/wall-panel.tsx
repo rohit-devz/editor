@@ -12,7 +12,7 @@ import {
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { Move, Spline } from 'lucide-react'
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import useEditor from '../../../store/use-editor'
 import { ActionButton, ActionGroup } from '../controls/action-button'
@@ -22,8 +22,11 @@ import { PanelWrapper } from './panel-wrapper'
 
 const DEG_TO_RAD = Math.PI / 180
 const RAD_TO_DEG = 180 / Math.PI
+const METERS_TO_FEET = 3.28084
+const FEET_TO_METERS = 1 / METERS_TO_FEET
 
 export function WallPanel() {
+  const [lengthUnit, setLengthUnit] = useState<'m' | 'ft'>('m')
   const selectedId = useViewer((s) => s.selection.selectedIds[0])
   const setSelection = useViewer((s) => s.setSelection)
   const updateNode = useScene((s) => s.updateNode)
@@ -63,6 +66,8 @@ export function WallPanel() {
     (newLength: number) => {
       if (!node || newLength <= 0) return
 
+      const lengthInMeters = lengthUnit === 'ft' ? newLength * FEET_TO_METERS : newLength
+
       const dx = node.end[0] - node.start[0]
       const dz = node.end[1] - node.start[1]
       const currentLength = Math.sqrt(dx * dx + dz * dz)
@@ -73,13 +78,13 @@ export function WallPanel() {
       const dirZ = dz / currentLength
 
       const newEnd: [number, number] = [
-        node.start[0] + dirX * newLength,
-        node.start[1] + dirZ * newLength,
+        node.start[0] + dirX * lengthInMeters,
+        node.start[1] + dirZ * lengthInMeters,
       ]
 
       handleUpdate({ end: newEnd })
     },
-    [node, handleUpdate],
+    [node, handleUpdate, lengthUnit],
   )
 
   const handleUpdateRotation = useCallback(
@@ -167,16 +172,27 @@ export function WallPanel() {
       width={280}
     >
       <PanelSection title="Dimensions">
-        <SliderControl
-          label="Length"
-          max={20}
-          min={0.1}
-          onChange={handleUpdateLength}
-          precision={2}
-          step={0.01}
-          unit="m"
-          value={length}
-        />
+        <div className="flex items-center gap-2">
+          <div className="flex-1">
+            <SliderControl
+              label="Length"
+              max={lengthUnit === 'ft' ? 65.6 : 20}
+              min={0.1}
+              onChange={handleUpdateLength}
+              precision={2}
+              step={lengthUnit === 'ft' ? 0.03 : 0.01}
+              unit={lengthUnit}
+              value={lengthUnit === 'ft' ? length * METERS_TO_FEET : length}
+            />
+          </div>
+          <button
+            onClick={() => setLengthUnit(lengthUnit === 'm' ? 'ft' : 'm')}
+            className="mb-0.5 shrink-0 rounded px-1.5 py-1 text-xs font-mono hover:bg-white/10 transition-colors text-muted-foreground hover:text-foreground"
+            title={`Switch to ${lengthUnit === 'm' ? 'feet' : 'meters'}`}
+          >
+            {lengthUnit === 'm' ? 'ft' : 'm'}
+          </button>
+        </div>
         <SliderControl
           label="Height"
           max={6}

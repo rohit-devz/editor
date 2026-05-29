@@ -243,7 +243,7 @@ export function ReferencePanel() {
             <SliderControl
               label={
                 <>
-                  Scale<sub className="ml-[1px] text-[11px] opacity-70">size</sub>
+                  Scale<sub className="ml-px text-[11px] opacity-70">size</sub>
                 </>
               }
               max={100}
@@ -279,7 +279,14 @@ export function ReferencePanel() {
           <ActionButton
             icon={isBackgroundGuide ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
             label={isBackgroundGuide ? 'Unlock from Background' : 'Lock as Background'}
-            onClick={() => handleUpdate({ isBackground: !isBackgroundGuide })}
+            onClick={() => {
+              const updates: Partial<GuideNode> = { isBackground: !isBackgroundGuide }
+              // Preserve scale and position when toggling background state
+              if (typeof node.scale === 'number' && node.scale > 0) {
+                updates.scale = node.scale
+              }
+              handleUpdate(updates)
+            }}
           />
         </PanelSection>
       )}
