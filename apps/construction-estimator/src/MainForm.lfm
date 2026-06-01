@@ -1,0 +1,626 @@
+object MainForm: TMainForm
+  Left = 200
+  Height = 800
+  Top = 100
+  Width = 1000
+  Caption = 'Construction Material Cost Estimator - India'
+  ClientHeight = 780
+  ClientWidth = 1000
+  Icon.Data = {
+    0000010001002020000001001800000000000000A800000000000000FFFFFF0000
+    0000000000000000000000000000000000000000000000000000000000000000
+  }
+  LCLVersion = '3.0.0.0'
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  object MainPanel: TPanel
+    Left = 0
+    Height = 780
+    Top = 0
+    Width = 1000
+    Align = alClient
+    BevelOuter = bvNone
+    ClientHeight = 780
+    ClientWidth = 1000
+    TabOrder = 0
+    object HeaderPanel: TPanel
+      Left = 0
+      Height = 70
+      Top = 0
+      Width = 1000
+      Align = alTop
+      BevelOuter = bvNone
+      Color = clNavy
+      ClientHeight = 70
+      ClientWidth = 1000
+      TabOrder = 0
+      object TitleLabel: TLabel
+        Left = 20
+        Height = 40
+        Top = 15
+        Width = 500
+        Alignment = taLeftJustify
+        Caption = 'CONSTRUCTION MATERIAL COST ESTIMATOR - INDIA'
+        Color = clNavy
+        Font.Color = clWhite
+        Font.Height = -27
+        Font.Name = 'Arial'
+        Font.Style = [fsBold]
+        ParentColor = False
+        ParentFont = False
+      end
+      object UnitLabel: TLabel
+        Left = 750
+        Height = 20
+        Top = 20
+        Width = 50
+        Caption = 'Units:'
+        Font.Color = clWhite
+        Font.Height = -15
+        Font.Name = 'Arial'
+        Font.Style = [fsBold]
+        ParentFont = False
+      end
+      object UnitComboBox: TComboBox
+        Left = 810
+        Height = 25
+        Top = 18
+        Width = 170
+        ItemHeight = 0
+        OnChange = UnitComboBoxChange
+        Style = csDropDownList
+        TabOrder = 0
+      end
+    end
+    object InputNotebook: TPageControl
+      Left = 0
+      Height = 640
+      Top = 70
+      Width = 1000
+      ActivePageIndex = 0
+      Align = alClient
+      TabOrder = 1
+      object RoomDimensionsTab: TTabSheet
+        Caption = '  Room Dimensions  '
+        ClientHeight = 600
+        ClientWidth = 996
+        object TLabel
+          Left = 20
+          Height = 25
+          Top = 20
+          Width = 160
+          Caption = 'ROOM DIMENSIONS'
+          Font.Height = -21
+          Font.Name = 'Arial'
+          Font.Style = [fsBold]
+          ParentFont = False
+        end
+        object LengthLabel: TLabel
+          Left = 20
+          Height = 15
+          Top = 60
+          Width = 50
+          Caption = 'Length (feet)'
+          Font.Height = -11
+          Font.Name = 'Arial'
+          ParentFont = False
+        end
+        object LengthSpinEdit: TFloatSpinEdit
+          Left = 20
+          Height = 25
+          Top = 75
+          Width = 150
+          DecimalPlaces = 2
+          MaxValue = 9999
+          MinValue = 1
+          TabOrder = 0
+          Value = 20
+        end
+        object WidthLabel: TLabel
+          Left = 200
+          Height = 15
+          Top = 60
+          Width = 50
+          Caption = 'Width (feet)'
+          Font.Height = -11
+          Font.Name = 'Arial'
+          ParentFont = False
+        end
+        object WidthSpinEdit: TFloatSpinEdit
+          Left = 200
+          Height = 25
+          Top = 75
+          Width = 150
+          DecimalPlaces = 2
+          MaxValue = 9999
+          MinValue = 1
+          TabOrder = 1
+          Value = 15
+        end
+        object HeightLabel: TLabel
+          Left = 380
+          Height = 15
+          Top = 60
+          Width = 60
+          Caption = 'Height (feet)'
+          Font.Height = -11
+          Font.Name = 'Arial'
+          ParentFont = False
+        end
+        object HeightSpinEdit: TFloatSpinEdit
+          Left = 380
+          Height = 25
+          Top = 75
+          Width = 150
+          DecimalPlaces = 2
+          MaxValue = 9999
+          MinValue = 1
+          TabOrder = 2
+          Value = 10
+        end
+        object DoorsGroupBox: TGroupBox
+          Left = 20
+          Height = 140
+          Top = 120
+          Width = 450
+          Caption = ' DOORS '
+          ClientHeight = 120
+          ClientWidth = 446
+          TabOrder = 3
+          object NumDoorsLabel: TLabel
+            Left = 15
+            Height = 15
+            Top = 20
+            Width = 100
+            Caption = 'Number of Doors:'
+            ParentFont = False
+          end
+          object NumDoorsSpinEdit: TSpinEdit
+            Left = 15
+            Height = 25
+            Top = 35
+            Width = 80
+            MaxValue = 10
+            TabOrder = 0
+            Value = 1
+          end
+          object DoorLengthLabel: TLabel
+            Left = 110
+            Height = 15
+            Top = 20
+            Width = 100
+            Caption = 'Door Width (feet)'
+            ParentFont = False
+          end
+          object DoorLengthSpinEdit: TFloatSpinEdit
+            Left = 110
+            Height = 25
+            Top = 35
+            Width = 100
+            DecimalPlaces = 2
+            MaxValue = 10
+            MinValue = 0.1
+            TabOrder = 1
+            Value = 3
+          end
+          object DoorHeightLabel: TLabel
+            Left = 230
+            Height = 15
+            Top = 20
+            Width = 110
+            Caption = 'Door Height (feet)'
+            ParentFont = False
+          end
+          object DoorHeightSpinEdit: TFloatSpinEdit
+            Left = 230
+            Height = 25
+            Top = 35
+            Width = 100
+            DecimalPlaces = 2
+            MaxValue = 10
+            MinValue = 0.1
+            TabOrder = 2
+            Value = 7
+          end
+        end
+        object WindowsGroupBox: TGroupBox
+          Left = 500
+          Height = 140
+          Top = 120
+          Width = 450
+          Caption = ' WINDOWS '
+          ClientHeight = 140
+          ClientWidth = 446
+          TabOrder = 4
+          object NumWindowsLabel: TLabel
+            Left = 15
+            Height = 15
+            Top = 20
+            Width = 110
+            Caption = 'Number of Windows:'
+            ParentFont = False
+          end
+          object NumWindowsSpinEdit: TSpinEdit
+            Left = 15
+            Height = 25
+            Top = 35
+            Width = 80
+            MaxValue = 10
+            TabOrder = 0
+            Value = 2
+          end
+          object WindowLengthLabel: TLabel
+            Left = 110
+            Height = 15
+            Top = 20
+            Width = 120
+            Caption = 'Window Width (feet)'
+            ParentFont = False
+          end
+          object WindowLengthSpinEdit: TFloatSpinEdit
+            Left = 110
+            Height = 25
+            Top = 35
+            Width = 100
+            DecimalPlaces = 2
+            MaxValue = 10
+            MinValue = 0.1
+            TabOrder = 1
+            Value = 4
+          end
+          object WindowHeightLabel: TLabel
+            Left = 230
+            Height = 15
+            Top = 20
+            Width = 130
+            Caption = 'Window Height (feet)'
+            ParentFont = False
+          end
+          object WindowHeightSpinEdit: TFloatSpinEdit
+            Left = 230
+            Height = 25
+            Top = 35
+            Width = 100
+            DecimalPlaces = 2
+            MaxValue = 10
+            MinValue = 0.1
+            TabOrder = 2
+            Value = 3
+          end
+        end
+        object WallThicknessGroupBox: TGroupBox
+          Left = 20
+          Height = 140
+          Top = 280
+          Width = 450
+          Caption = ' WALL THICKNESS '
+          ClientHeight = 140
+          ClientWidth = 446
+          TabOrder = 5
+          object SingleBrickRadio: TRadioButton
+            Left = 15
+            Height = 20
+            Top = 30
+            Width = 350
+            Caption = 'Single Brick Wall (4.5 inch / 115 mm) - Partition Walls'
+            Checked = True
+            Font.Height = -12
+            Font.Name = 'Arial'
+            ParentFont = False
+            TabOrder = 0
+          end
+          object DoubleBrickRadio: TRadioButton
+            Left = 15
+            Height = 20
+            Top = 60
+            Width = 350
+            Caption = 'Double Brick Wall (9 inch / 230 mm) - Load-bearing Walls'
+            Font.Height = -12
+            Font.Name = 'Arial'
+            ParentFont = False
+            TabOrder = 1
+          end
+          object WastageLabel: TLabel
+            Left = 15
+            Height = 15
+            Top = 95
+            Width = 120
+            Caption = 'Wastage Percentage:'
+            ParentFont = False
+          end
+          object WastageSpinEdit: TFloatSpinEdit
+            Left = 150
+            Height = 25
+            Top = 90
+            Width = 80
+            DecimalPlaces = 1
+            MaxValue = 20
+            MinValue = 1
+            TabOrder = 2
+            Value = 5
+          end
+        end
+      end
+      object CostsTab: TTabSheet
+        Caption = '  Material Costs  '
+        ClientHeight = 600
+        ClientWidth = 996
+        object TLabel
+          Left = 20
+          Height = 25
+          Top = 20
+          Width = 200
+          Caption = 'ENTER MATERIAL COSTS'
+          Font.Height = -21
+          Font.Name = 'Arial'
+          Font.Style = [fsBold]
+          ParentFont = False
+        end
+        object BrickRateLabel: TLabel
+          Left = 20
+          Height = 15
+          Top = 70
+          Width = 120
+          Caption = 'Brick Rate (₹ per brick):'
+          Font.Height = -11
+          Font.Name = 'Arial'
+          ParentFont = False
+        end
+        object BrickRateSpinEdit: TFloatSpinEdit
+          Left = 20
+          Height = 25
+          Top = 90
+          Width = 150
+          DecimalPlaces = 2
+          MaxValue = 9999
+          TabOrder = 0
+          Value = 10
+        end
+        object CementRateLabel: TLabel
+          Left = 200
+          Height = 15
+          Top = 70
+          Width = 180
+          Caption = 'Cement Rate (₹ per 50kg bag):'
+          Font.Height = -11
+          Font.Name = 'Arial'
+          ParentFont = False
+        end
+        object CementRateSpinEdit: TFloatSpinEdit
+          Left = 200
+          Height = 25
+          Top = 90
+          Width = 150
+          DecimalPlaces = 2
+          MaxValue = 9999
+          TabOrder = 1
+          Value = 450
+        end
+        object SandRateLabel: TLabel
+          Left = 380
+          Height = 15
+          Top = 70
+          Width = 150
+          Caption = 'Sand Rate (₹ per cubic ft):'
+          Font.Height = -11
+          Font.Name = 'Arial'
+          ParentFont = False
+        end
+        object SandRateSpinEdit: TFloatSpinEdit
+          Left = 380
+          Height = 25
+          Top = 90
+          Width = 150
+          DecimalPlaces = 2
+          MaxValue = 9999
+          TabOrder = 2
+          Value = 100
+        end
+        object PlasterRateLabel: TLabel
+          Left = 20
+          Height = 15
+          Top = 140
+          Width = 200
+          Caption = 'Plaster Material Rate (₹ per cubic ft):'
+          Font.Height = -11
+          Font.Name = 'Arial'
+          ParentFont = False
+        end
+        object PlasterRateSpinEdit: TFloatSpinEdit
+          Left = 20
+          Height = 25
+          Top = 160
+          Width = 150
+          DecimalPlaces = 2
+          MaxValue = 9999
+          TabOrder = 3
+          Value = 150
+        end
+        object LaborRateLabel: TLabel
+          Left = 200
+          Height = 15
+          Top = 140
+          Width = 200
+          Caption = 'Labor Rate (₹ per sq ft) - Optional:'
+          Font.Height = -11
+          Font.Name = 'Arial'
+          ParentFont = False
+        end
+        object LaborRateSpinEdit: TFloatSpinEdit
+          Left = 200
+          Height = 25
+          Top = 160
+          Width = 150
+          DecimalPlaces = 2
+          MaxValue = 9999
+          TabOrder = 4
+          Value = 50
+        end
+      end
+      object ResultsTab: TTabSheet
+        Caption = '  Results & Summary  '
+        ClientHeight = 600
+        ClientWidth = 996
+        object ResultsPanel: TPanel
+          Left = 0
+          Height = 50
+          Top = 0
+          Width = 996
+          Align = alTop
+          BevelOuter = bvNone
+          Caption = 'Ready for calculation'
+          Color = clBtnFace
+          Font.Height = -14
+          Font.Style = [fsBold]
+          ParentFont = False
+          TabOrder = 0
+        end
+        object ResultsScrollBox: TScrollBox
+          Left = 0
+          Height = 550
+          Top = 50
+          Width = 996
+          HorzScrollBar.Page = 996
+          VertScrollBar.Page = 550
+          Align = alClient
+          TabOrder = 1
+          object ResultsMemo: TMemo
+            Left = 0
+            Height = 550
+            Top = 0
+            Width = 996
+            Align = alClient
+            Font.Height = -11
+            Font.Name = 'Courier New'
+            ParentFont = False
+            ReadOnly = True
+            ScrollBars = ssAutoBoth
+            TabOrder = 0
+            WordWrap = False
+          end
+        end
+      end
+    end
+    object ButtonPanel: TPanel
+      Left = 0
+      Height = 70
+      Top = 710
+      Width = 1000
+      Align = alBottom
+      BevelOuter = bvNone
+      ClientHeight = 70
+      ClientWidth = 1000
+      Color = clBtnFace
+      TabOrder = 2
+      object CalculateButton: TButton
+        Left = 20
+        Height = 40
+        Top = 15
+        Width = 120
+        Caption = 'Calculate'
+        Default = True
+        Font.Height = -12
+        Font.Style = [fsBold]
+        ParentFont = False
+        TabOrder = 0
+        OnClick = CalculateButtonClick
+      end
+      object ClearButton: TButton
+        Left = 150
+        Height = 40
+        Top = 15
+        Width = 120
+        Caption = 'Clear'
+        Font.Height = -12
+        Font.Style = [fsBold]
+        ParentFont = False
+        TabOrder = 1
+        OnClick = ClearButtonClick
+      end
+      object PrintButton: TButton
+        Left = 280
+        Height = 40
+        Top = 15
+        Width = 120
+        Caption = 'Print'
+        Font.Height = -12
+        Font.Style = [fsBold]
+        ParentFont = False
+        TabOrder = 2
+        OnClick = PrintButtonClick
+      end
+      object ExportButton: TButton
+        Left = 410
+        Height = 40
+        Top = 15
+        Width = 120
+        Caption = 'Export CSV'
+        Font.Height = -12
+        Font.Style = [fsBold]
+        ParentFont = False
+        TabOrder = 3
+        OnClick = ExportButtonClick
+      end
+      object ExitButton: TButton
+        Left = 860
+        Height = 40
+        Top = 15
+        Width = 120
+        Caption = 'Exit'
+        Font.Height = -12
+        Font.Style = [fsBold]
+        ParentFont = False
+        TabOrder = 4
+        OnClick = ExitButtonClick
+      end
+    end
+    object StatusBar: TStatusBar
+      Left = 0
+      Height = 20
+      Top = 760
+      Width = 1000
+      Panels = <
+        item
+          Width = 50
+        end>
+      SimplePanel = True
+      SizeGrip = True
+    end
+  end
+  object MainMenu1: TMainMenu
+    Left = 50
+    Top = 750
+    object FileMenu: TMenuItem
+      Caption = '&File'
+      object ExportCSVMenuItem: TMenuItem
+        Caption = '&Export as CSV'
+        OnClick = ExportCSVMenuItemClick
+      end
+      object FileExitMenuItem: TMenuItem
+        Caption = 'E&xit'
+        OnClick = FileExitMenuItemClick
+      end
+    end
+    object EditMenu: TMenuItem
+      Caption = '&Edit'
+      object EditClearMenuItem: TMenuItem
+        Caption = '&Clear Form'
+        OnClick = EditClearMenuItemClick
+      end
+    end
+    object ViewMenu: TMenuItem
+      Caption = '&View'
+      object ViewFormulasMenuItem: TMenuItem
+        Caption = '&Formulas & Assumptions'
+        OnClick = ViewFormulasMenuItemClick
+      end
+    end
+    object HelpMenu: TMenuItem
+      Caption = '&Help'
+      object HelpAboutMenuItem: TMenuItem
+        Caption = '&About'
+        OnClick = HelpAboutMenuItemClick
+      end
+    end
+  end
+end
