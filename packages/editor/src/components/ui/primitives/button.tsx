@@ -40,6 +40,7 @@ function Button({
   size,
   asChild = false,
   ref,
+  disabled,
   ...props
 }: React.ComponentProps<'button'> &
   VariantProps<typeof buttonVariants> & {
@@ -51,6 +52,7 @@ function Button({
         className={cn(buttonVariants({ variant, size, className }))}
         data-slot="button"
         ref={ref as never}
+        disabled={disabled || undefined}
         {...props}
       />
     )
@@ -61,6 +63,7 @@ function Button({
       className={cn(buttonVariants({ variant, size, className }))}
       data-slot="button"
       ref={ref}
+      disabled={disabled || undefined}
       {...props}
     />
   )

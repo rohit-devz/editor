@@ -12,9 +12,8 @@ export function MultiSelectionPanel({ selectedIds }: { selectedIds: string[] }) 
   const nodes = useScene((s) => s.nodes)
   const setSelection = useEditor((s) => s.setSelection)
 
-  if (selectedIds.length === 0) return null
-
   const selectedNodes = useMemo(() => {
+    if (selectedIds.length === 0) return []
     return selectedIds
       .map((id) => nodes[id])
       .filter((node): node is AnyNode => node !== undefined)
